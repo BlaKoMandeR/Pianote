@@ -37,3 +37,16 @@ export function dragRightEdge(view: View, x: number): View {
   const end = clamp(x, view.start + MIN_SIZE, WHITE_COUNT);
   return { start: view.start, size: end - view.start };
 }
+
+/**
+ * Pincement à deux doigts. Les touches qui étaient sous les doigts au départ y restent :
+ * on peut donc zoomer et se déplacer dans le même geste.
+ * `from` et `to` : position des deux doigts, en fraction de la largeur de l'écran.
+ */
+export function pinch(view: View, from: [number, number], to: [number, number]): View {
+  const spread = (p: [number, number]) => Math.max(0.05, Math.abs(p[1] - p[0]));
+  const middle = (p: [number, number]) => (p[0] + p[1]) / 2;
+  const size = clamp((view.size * spread(from)) / spread(to), MIN_SIZE, WHITE_COUNT);
+  const anchor = view.start + middle(from) * view.size;
+  return normalize({ size, start: anchor - middle(to) * size });
+}

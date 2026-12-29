@@ -85,6 +85,27 @@ try {
     await touch('touchEnd', []);
     assert.equal(await shown(), false);
   });
+  await check('pincement dans la zone des notes : zoome, sans jouer, sauf si verrouillé', async () => {
+    await touch('touchStart', [[500, 300], [700, 300]]);
+    await touch('touchMove', [[400, 300], [800, 300]]);
+    await touch('touchEnd', []);
+    const v = await view();
+    assert.ok(Math.abs(v.size - 26) < 0.5, JSON.stringify(v));
+    assert.equal(await shown(), false);
+    await page.locator('#zoom-lock').click();
+    await touch('touchStart', [[500, 300], [700, 300]]);
+    await touch('touchMove', [[300, 300], [900, 300]]);
+    await touch('touchEnd', []);
+    assert.deepEqual(await view(), v);
+    await page.locator('#zoom-lock').click();
+    // Un doigt sur les touches et un dans la zone des notes : on joue, on ne zoome pas.
+    await touch('touchStart', [[600, 770], [700, 300]]);
+    await touch('touchMove', [[600, 770], [900, 300]]);
+    assert.equal(await shown(), true);
+    await touch('touchEnd', []);
+    assert.deepEqual(await view(), v);
+    await page.locator('#zoom-full').click();
+  });
   await check('mini-vue : bord, déplacement, verrou, retour complet', async () => {
     const b = await page.locator('#minimap').boundingBox();
     const y = b.y + b.height / 2;

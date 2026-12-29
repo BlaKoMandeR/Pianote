@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BLACK_KEYS, KEYS, WHITE_KEYS, keyOf, letterOf, noteAt, octaveOf } from './notes';
 import { Deduplicator, decode, split } from './midi';
 import { PressedKeys } from './keys-state';
-import { FULL_VIEW, MIN_SIZE, dragLeftEdge, dragRightEdge, move, zoom } from './view';
+import { FULL_VIEW, MIN_SIZE, dragLeftEdge, dragRightEdge, move, pinch, zoom } from './view';
 
 describe('clavier', () => {
   it('compte 88 touches, dont 52 blanches et 36 noires', () => {
@@ -71,6 +71,12 @@ describe('zoom', () => {
     expect(zoom(FULL_VIEW, 2)).toEqual(FULL_VIEW);
     expect(zoom(FULL_VIEW, 0.01).size).toBe(MIN_SIZE);
     expect(move({ start: 40, size: 10 }, 50)).toEqual({ start: 42, size: 10 });
+  });
+  it('pince autour des doigts et suit leur déplacement', () => {
+    const v = pinch(FULL_VIEW, [0.4, 0.6], [0.3, 0.7]);
+    expect(v.size).toBeCloseTo(26);
+    expect(v.start).toBeCloseTo(13);
+    expect(pinch({ start: 10, size: 20 }, [0.4, 0.6], [0.5, 0.7]).start).toBeCloseTo(8);
   });
   it('tire un bord sans bouger l’autre', () => {
     expect(dragLeftEdge({ start: 10, size: 20 }, 15)).toEqual({ start: 15, size: 15 });

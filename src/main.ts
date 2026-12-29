@@ -32,7 +32,7 @@ const stage = new Stage(canvas('stage'), pressed, settings, {
     if (pressed.release(note, `doigt-${id}`)) keyUp(note);
     synth.stop(note);
   },
-});
+}, setView);
 const minimap = new Minimap(canvas('minimap'), pressed, settings, setView);
 const diagnostic = new Diagnostic(midi, pressed, () => STATUS[midi.state].long());
 

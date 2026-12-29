@@ -2,6 +2,7 @@ import { BLACK_HEIGHT, COLORS, drawKeyboard, fit } from './canvas';
 import { keyOf, noteAt } from './notes';
 import type { PressedKeys } from './keys-state';
 import type { Settings } from './settings';
+import { pinch, type View } from './view';
 
 interface Trail {
   note: number;
@@ -23,8 +24,10 @@ export class Stage {
     private readonly pressed: PressedKeys,
     private readonly settings: Settings,
     private readonly touch: { down: (note: number, id: number) => void; up: (note: number, id: number) => void },
+    private readonly onView: (view: View) => void,
   ) {
     this.bindTouch();
+    this.bindPinch();
   }
 
   noteOn(note: number, velocity: number): void {
@@ -141,4 +144,33 @@ export class Stage {
     this.canvas.addEventListener('pointercancel', end);
   }
 
+
+  /** Pincement dans la zone des notes. Un doigt posé sur les touches n'y participe jamais. */
+  private bindPinch(): void {
+    const fingers = new Map<number, number>();
+    let start: { view: View; at: [number, number] } | null = null;
+    const positions = (): [number, number] => [...fingers.values()] as [number, number];
+    const restart = () => {
+      start = fingers.size === 2 ? { view: this.settings.view, at: positions() } : null;
+    };
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' || this.settings.locked || fingers.size === 2) return;
+      const r = this.canvas.getBoundingClientRect();
+      if (e.clientY - r.top >= r.height - this.keyboardHeight(r.height)) return;
+      this.canvas.setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, (e.clientX - r.left) / r.width);
+      restart();
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!fingers.has(e.pointerId)) return;
+      const r = this.canvas.getBoundingClientRect();
+      fingers.set(e.pointerId, (e.clientX - r.left) / r.width);
+      if (start) this.onView(pinch(start.view, start.at, positions()));
+    });
+    const end = (e: PointerEvent) => {
+      if (fingers.delete(e.pointerId)) restart();
+    };
+    this.canvas.addEventListener('pointerup', end);
+    this.canvas.addEventListener('pointercancel', end);
+  }
 }
