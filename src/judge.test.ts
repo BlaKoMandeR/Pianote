@@ -21,8 +21,8 @@ describe('Exercice', () => {
   });
   it('accepte un accord décalé, mais pas des notes jouées séparément', () => {
     const e = make();
-    e.press(60, 0, 1, 0); e.release(60);
-    e.press(64, 1, 1, 1000); e.release(64);
+    e.press(60, 0, 1, 0); e.release(60, 0);
+    e.press(64, 1, 1, 1000); e.release(64, 1);
     e.press(67, 1, 1, 2000);
     expect(e.barrier).toBe(1);
     e.press(64, 1, 1, 2100);
@@ -49,6 +49,40 @@ describe('Exercice', () => {
     expect(e.goTo(0.3)).toBe(0);
     expect(e.barrier).toBe(0);
     expect(e.goTo(99)).toBe(2);
+  });
+});
+
+describe('Notes longues', () => {
+  const long = (note: number, start: number, end: number): SongNote => ({ ...n(note, start), end });
+  it('signale une note longue relâchée trop tôt, sans bloquer l’Exercice', () => {
+    const s = song(long(60, 0, 2), n(64, 2));
+    const e = new Exercise(s, s.notes, 'normale');
+    e.press(60, 0, 1, 0);
+    expect(e.release(60, 0.8)).toEqual([s.notes[0]]);
+    expect(e.isShort(s.notes[0]!)).toBe(true);
+    expect([...e.shorts]).toEqual([[1, 1]]);
+    expect(e.barrier).toBe(2);
+    e.goTo(0);
+    e.press(60, 0, 1, 5000);
+    expect(e.release(60, 1.5)).toEqual([]);
+  });
+  it('la pédale forte prolonge la note jusqu’à ce qu’elle soit relevée', () => {
+    const s = song(long(60, 0, 2));
+    for (const [up, count] of [[0.9, 1], [1.6, 0]] as const) {
+      const e = new Exam(s, s.notes, 'normale');
+      e.setPedal(true, 0);
+      e.press(60, 0, 1);
+      expect(e.release(60, 0.5)).toEqual([]);
+      expect(e.setPedal(false, up)).toHaveLength(count);
+    }
+  });
+  it('compte la moitié des points en Examen, et ignore les notes brèves et les pauses', () => {
+    const s = song(long(60, 0, 2), long(62, 2, 4), n(64, 4));
+    const e = new Exam(s, s.notes, 'normale');
+    e.press(60, 0, 1); e.release(60, 0.5);
+    e.press(62, 2, 1); e.forgetHolds(); e.release(62, 2.2);
+    e.press(64, 4, 1); e.release(64, 4.05);
+    expect(e.finish()).toMatchObject({ score: 83, short: 1, accuracy: 100 });
   });
 });
 

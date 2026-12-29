@@ -22,6 +22,7 @@
     <section id="library" class="screen">
       <header>
         <h1>Pianote</h1>
+        <button id="open-profiles" class="glass pill" aria-label="Changer de profil"><i class="avatar"></i><span></span></button>
         <button id="open-free" class="glass pill">Clavier</button>
         <button class="glass pill status" data-status><i></i><span></span></button>
         <button class="glass round" data-settings aria-label="Réglages"><svg><use href="#i-gear" /></svg></button>
@@ -56,6 +57,7 @@
           </div>
           <h3>Mains à jouer</h3>
           <div id="seg-hands" class="glass seg" role="radiogroup" aria-label="Mains à jouer"></div>
+          <div id="other-hand"><h3>L'autre main</h3><div id="seg-other" class="glass seg" role="radiogroup" aria-label="L'autre main"></div></div>
           <h3>Vitesse, en %</h3>
           <div id="seg-speed" class="glass seg" role="radiogroup" aria-label="Vitesse, en pourcentage"></div>
           <p id="hands-note" class="hands-note" hidden><span>Mains séparées par estimation.</span> <button id="swap-hands" class="link">Inverser les mains</button></p>
@@ -113,6 +115,16 @@
       </div>
     </dialog>
 
+    <dialog id="profiles">
+      <div class="head"><h2>Qui joue ?</h2><button class="link" data-close>Fermer</button></div>
+      <div id="profile-list"></div>
+      <form id="profile-form">
+        <label for="profile-name" id="profile-label">Nouveau profil</label>
+        <div><input id="profile-name" type="text" maxlength="24" placeholder="Prénom" autocomplete="off" /><button class="primary" id="profile-save">Ajouter</button></div>
+      </form>
+      <p class="version">Chaque profil a ses scores et ses réglages. Les morceaux sont communs.</p>
+    </dialog>
+
     <dialog id="settings">
       <div class="head"><h2>Réglages</h2><button class="link" data-close>Fermer</button></div>
       <label><span>Lettres sur les touches et les notes</span><input id="set-letters" type="checkbox" role="switch" /></label>
@@ -124,7 +136,7 @@
       <label><span>Assombrir le fond</span><input id="set-dim" type="range" min="0" max="90" /></label>
       <label><span>Flouter le fond</span><input id="set-blur" type="range" min="0" max="30" /></label>
       <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
-      <p class="version">Version 0.3, phase 3</p>
+      <p class="version">Version 0.4, phase 3</p>
     </dialog>
 
     <dialog id="diagnostic">

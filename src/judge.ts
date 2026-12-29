@@ -17,6 +17,13 @@ const CHORD_GAP = 0.05;
 /** Rebond involontaire d'une touche juste après sa validation. */
 const BOUNCE_MS = 150;
 
+/** Une note écrite plus longue que cela, en secondes de morceau, doit être tenue. */
+const LONG_NOTE = 0.7;
+/** Part de la note à tenir. */
+const HOLD: Record<Tolerance, number> = { stricte: 0.85, normale: 0.7, souple: 0.5 };
+/** Une note juste mais relâchée trop tôt garde cette part de ses points. */
+const SHORT_FACTOR = 0.5;
+
 export const VALIDATION_SCORE = 90;
 
 export type Quality = 'perfect' | 'great' | 'good' | 'early' | 'late';
@@ -53,6 +60,51 @@ export function stepsOf(notes: SongNote[]): Step[] {
   return steps;
 }
 
+/** Suit les notes longues jusqu'à leur fin. La pédale forte les prolonge, comme sur un vrai piano. */
+class Holds {
+  readonly short = new Set<SongNote>();
+  private waiting = new Map<number, { note: SongNote; until: number }>();
+  /** Touches relâchées dont le son dure encore grâce à la pédale. */
+  private sustained = new Set<number>();
+  private pedal = false;
+
+  constructor(private readonly tolerance: Tolerance) {}
+
+  start(note: SongNote): void {
+    const length = note.end - note.start;
+    this.sustained.delete(note.note);
+    if (length >= LONG_NOTE) this.waiting.set(note.note, { note, until: note.start + length * HOLD[this.tolerance] });
+    else this.waiting.delete(note.note);
+  }
+
+  /** Renvoie la note si elle a été relâchée trop tôt. */
+  release(pitch: number, position: number): SongNote | null {
+    const hold = this.waiting.get(pitch);
+    if (!hold) return null;
+    if (this.pedal && position < hold.until) {
+      this.sustained.add(pitch);
+      return null;
+    }
+    this.waiting.delete(pitch);
+    this.sustained.delete(pitch);
+    if (position >= hold.until) return null;
+    this.short.add(hold.note);
+    return hold.note;
+  }
+
+  setPedal(down: boolean, position: number): SongNote[] {
+    this.pedal = down;
+    if (down) return [];
+    return [...this.sustained].map((p) => this.release(p, position)).filter((n) => n !== null);
+  }
+
+  /** Pause, coupure ou défilement : les notes en cours ne sont pas pénalisées. */
+  forget(): void {
+    this.waiting.clear();
+    this.sustained.clear();
+  }
+}
+
 const countIn = (map: Map<number, number>, key: number) => map.set(key, (map.get(key) ?? 0) + 1);
 
 /** Exercice : le morceau attend la note ou l'accord avant de continuer. */
@@ -68,6 +120,9 @@ export class Exercise {
   /** Bonne touche enfoncée trop tôt : elle comptera si elle est encore tenue à l'arrivée. */
   private ahead = new Set<number>();
   private finishedAt = -Infinity;
+  /** Nombre de notes longues relâchées trop tôt, par mesure. */
+  readonly shorts = new Map<number, number>();
+  private readonly holds: Holds;
 
   constructor(
     private readonly song: Song,
@@ -75,6 +130,7 @@ export class Exercise {
     private readonly tolerance: Tolerance,
   ) {
     this.steps = stepsOf(notes);
+    this.holds = new Holds(tolerance);
   }
 
   /** Moment du morceau à ne pas dépasser. */
@@ -105,9 +161,29 @@ export class Exercise {
     return 'good';
   }
 
-  release(pitch: number): void {
+  isShort(note: SongNote): boolean {
+    return this.holds.short.has(note);
+  }
+
+  /** Renvoie les notes relâchées trop tôt. */
+  release(pitch: number, position: number): SongNote[] {
     this.held.delete(pitch);
     this.ahead.delete(pitch);
+    return this.countShort([this.holds.release(pitch, position)]);
+  }
+
+  setPedal(down: boolean, position: number): SongNote[] {
+    return this.countShort(this.holds.setPedal(down, position));
+  }
+
+  forgetHolds(): void {
+    this.holds.forget();
+  }
+
+  private countShort(notes: (SongNote | null)[]): SongNote[] {
+    const short = notes.filter((n) => n !== null);
+    for (const n of short) countIn(this.shorts, measureAt(this.song, n.start));
+    return short;
   }
 
   /** Prend en compte les touches tenues d'avance. Renvoie les notes ainsi validées. */
@@ -130,13 +206,20 @@ export class Exercise {
     this.index = best;
     this.hits.clear();
     this.ahead.clear();
-    for (const s of this.steps.slice(best)) for (const n of s.notes) this.done.delete(n);
+    this.holds.forget();
+    for (const s of this.steps.slice(best)) {
+      for (const n of s.notes) {
+        this.done.delete(n);
+        this.holds.short.delete(n);
+      }
+    }
     return this.steps[best]!.time;
   }
 
   releaseAll(): void {
     this.held.clear();
     this.ahead.clear();
+    this.holds.forget();
   }
 
   private near(step: Step, position: number, rate: number): boolean {
@@ -150,7 +233,10 @@ export class Exercise {
       return at !== undefined && (this.held.has(note) || now - at <= limit);
     });
     if (!ready) return;
-    for (const n of step.notes) this.done.add(n);
+    for (const n of step.notes) {
+      this.done.add(n);
+      if (this.held.has(n.note)) this.holds.start(n);
+    }
     this.hits.clear();
     this.index++;
     this.finishedAt = now;
@@ -165,6 +251,8 @@ interface Expected {
   result: Quality | 'missed' | 'excused' | null;
 }
 
+const longest = (e: Expected) => e.notes.reduce((a, b) => (b.end > a.end ? b : a));
+
 export interface ExamResult {
   score: number;
   /** Part de notes justes, sans tenir compte du rythme. */
@@ -172,8 +260,10 @@ export interface ExamResult {
   counts: Record<Quality, number>;
   missed: number;
   wrong: number;
+  /** Notes longues justes, mais relâchées trop tôt. */
+  short: number;
   total: number;
-  /** Erreurs par mesure : fausses notes et notes manquées. */
+  /** Erreurs par mesure : fausses notes, notes manquées ou trop courtes. */
   errors: Map<number, number>;
 }
 
@@ -183,6 +273,7 @@ export class Exam {
   private readonly byNote = new Map<SongNote, Expected>();
   private readonly wrongIn = new Map<number, number>();
   private wrong = 0;
+  private readonly holds: Holds;
   private readonly window: number;
 
   constructor(
@@ -190,6 +281,7 @@ export class Exam {
     notes: SongNote[],
     private readonly tolerance: Tolerance,
   ) {
+    this.holds = new Holds(tolerance);
     this.window = (WINDOW_MS * FACTOR[tolerance]) / 1000;
     for (const n of notes) {
       let e = this.expected.findLast((x) => x.pitch === n.note && n.start - x.start <= CHORD_GAP);
@@ -197,6 +289,24 @@ export class Exam {
       e.notes.push(n);
       this.byNote.set(n, e);
     }
+  }
+
+  isShort(note: SongNote): boolean {
+    const e = this.byNote.get(note);
+    return !!e && this.holds.short.has(longest(e));
+  }
+
+  release(pitch: number, position: number): SongNote[] {
+    const short = this.holds.release(pitch, position);
+    return short ? [short] : [];
+  }
+
+  setPedal(down: boolean, position: number): SongNote[] {
+    return this.holds.setPedal(down, position);
+  }
+
+  forgetHolds(): void {
+    this.holds.forget();
   }
 
   resultOf(note: SongNote): Expected['result'] {
@@ -222,6 +332,7 @@ export class Exam {
     const ms = (gap * 1000) / FACTOR[this.tolerance];
     const side = position < best.start ? 'early' : 'late';
     best.result = ms <= PERFECT_MS ? 'perfect' : ms <= GREAT_MS ? 'great' : ms <= GOOD_MS ? 'good' : side;
+    this.holds.start(longest(best));
     return best.result;
   }
 
@@ -244,6 +355,7 @@ export class Exam {
   finish(): ExamResult {
     const counts: Record<Quality, number> = { perfect: 0, great: 0, good: 0, early: 0, late: 0 };
     const errors = new Map(this.wrongIn);
+    let short = 0;
     let missed = 0;
     let total = 0;
     let points = 0;
@@ -256,7 +368,12 @@ export class Exam {
         countIn(errors, measureAt(this.song, e.start));
       } else {
         counts[e.result]++;
-        points += POINTS[e.result];
+        const cut = this.holds.short.has(longest(e));
+        points += POINTS[e.result] * (cut ? SHORT_FACTOR : 1);
+        if (cut) {
+          short++;
+          countIn(errors, measureAt(this.song, e.start));
+        }
       }
     }
     // Une fausse note pèse autant qu'une note manquée. Arrondi vers le bas : 100 % reste un sans-faute.
@@ -267,6 +384,7 @@ export class Exam {
       counts,
       missed,
       wrong: this.wrong,
+      short,
       total,
       errors,
     };

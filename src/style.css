@@ -113,6 +113,18 @@ dialog h2 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
 .measures > * { min-height: 48px; padding: 6px 18px; border-radius: 16px; background: rgb(255 255 255 / .1); font-size: 16px; font-weight: 600; text-align: center; }
 .measures small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
 #settings select { height: 44px; padding: 0 12px; border-radius: 12px; background: rgb(255 255 255 / .1); }
+.avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; font-style: normal; font-size: 15px; font-weight: 700; color: #17181d; }
+#open-profiles { padding-left: 9px; }
+#open-profiles span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+#profiles { width: min(500px, 92vw); }
+.profile { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.profile > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; height: 68px; font-size: 19px; font-weight: 600; text-align: left; }
+.profile .avatar { width: 42px; height: 42px; font-size: 20px; }
+.profile small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
+#profile-form { margin-top: 20px; font-size: 15px; color: var(--soft); }
+#profile-form div { display: flex; gap: 10px; margin-top: 6px; }
+#profile-form input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; font: inherit; font-size: 17px; color: var(--text); background: rgb(255 255 255 / .08); border: 1px solid var(--line); border-radius: 14px; -webkit-user-select: text; user-select: text; }
+#profile-form .primary { height: 48px; font-size: 16px; padding: 0 22px; }
 #settings { width: min(460px, 92vw); }
 #diagnostic { width: min(960px, 96vw); }
 .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }

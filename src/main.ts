@@ -9,8 +9,9 @@ import { MidiInput, type MidiState, type Received } from './midi';
 import { Minimap } from './minimap';
 import { frenchOf, isOnKeyboard, keyOf, letterOf, octaveOf } from './notes';
 import { LEAD_IN, Player } from './player';
+import { FIRST, Profiles, type Profile } from './profiles';
 import { loadSettings, saveSettings } from './settings';
-import { measureAt, type Hand } from './song';
+import { measureAt, type Hand, type SongNote } from './song';
 import { Stage } from './stage';
 import { allAttempts, saveAttempt, type Attempt } from './store';
 import { Synth } from './synth';
@@ -36,7 +37,7 @@ const COUNTDOWN = ['3', '2', '1', 'GO !'];
 const COUNTDOWN_MS = 900;
 /** Notes à ne pas compter avant une coupure : elle peut être détectée avec un peu de retard. */
 const LOST_SECONDS = 2.5;
-const choice: { hands: HandChoice; speed: number } = { hands: 'both', speed: 100 };
+const choice: { hands: HandChoice; other: 'play' | 'mute'; speed: number } = { hands: 'both', other: 'play', speed: 100 };
 
 /** Partie en cours. L'instrument ne change que si l'utilisateur le demande. */
 interface Game {
@@ -54,8 +55,10 @@ interface Game {
 }
 let game: Game | null = null;
 let attempts: Attempt[] = [];
+let attemptsLoaded = false;
 
-const settings = loadSettings();
+const profiles = new Profiles();
+const settings = loadSettings(profiles.current.id);
 const pressed = new PressedKeys();
 const synth = new Synth();
 const library = new Library();
@@ -71,7 +74,7 @@ const stage = new Stage(canvas('stage'), pressed, settings, player, {
   },
   keyUp(note, id) {
     if (pressed.release(note, `doigt-${id}`)) keyUp(note);
-    if (game?.source === 'touch') game.exercise?.release(note);
+    if (game?.source === 'touch') judgeRelease(note);
     synth.release(note);
   },
   setView,
@@ -124,8 +127,12 @@ function onMidi(m: Received): void {
       judge(e.note, 'piano');
     } else {
       if (pressed.release(e.note, PIANO)) keyUp(e.note);
-      if (game?.source === 'piano') game.exercise?.release(e.note);
+      if (game?.source === 'piano') judgeRelease(e.note);
     }
+  }
+  if (e.type === 'pedal' && e.controller === 64 && game?.source === 'piano') {
+    const down = e.value >= 64;
+    showShort((game.exercise ?? game.exam)?.setPedal(down, player.position) ?? []);
   }
   diagnostic.receive(m);
 }
@@ -290,12 +297,13 @@ function startSong(mode: Mode, from?: number): void {
   const exam = mode === 'exam' ? new Exam(song, toPlay, settings.tolerance) : null;
   game = { mode, hands, exercise, exam, tolerance: settings.tolerance, source: pianoHere() ? 'piano' : 'touch', lost: false, touchOffered: false, finished: false };
   player.load(song);
-  // En Écoute, Pianote joue tout. Sinon, il joue la main que l'utilisateur ne travaille pas.
-  player.audible = (hand) => mode === 'listen' || !mine(hand);
+  // En Écoute, Pianote joue tout. Sinon, il joue l'autre main, si l'utilisateur le veut.
+  player.audible = (hand) => mode === 'listen' || (choice.other === 'play' && !mine(hand));
   stage.shows = mine;
   stage.canScrub = mode !== 'exam';
   stage.autoSparks = mode === 'listen';
   stage.mark = (n) => {
+    if ((exercise ?? exam)?.isShort(n)) return 'missed';
     if (exercise) return exercise.isDone(n) ? 'good' : null;
     const result = exam?.resultOf(n);
     if (!result || result === 'excused') return null;
@@ -445,6 +453,92 @@ function bindTimeline(): void {
   });
 }
 
+// --- Profils ------------------------------------------------------------------
+
+const attemptsOf = (p: Profile) => attempts.filter((a) => (a.profile ?? FIRST) === p.id);
+/** Profil en cours de renommage, ou null pour en ajouter un. */
+let renaming: string | null = null;
+
+function avatar(node: HTMLElement, profile: Profile): void {
+  node.textContent = [...profile.name][0]?.toUpperCase() ?? '';
+  node.style.background = profiles.color(profile);
+}
+
+function refreshProfiles(): void {
+  const chip = el('open-profiles');
+  avatar(chip.querySelector('i')!, profiles.current);
+  chip.querySelector('span')!.textContent = profiles.current.name;
+  el('profile-label').textContent = renaming ? 'Nouveau nom' : 'Nouveau profil';
+  button('profile-save').textContent = renaming ? 'Enregistrer' : 'Ajouter';
+  el('profile-list').replaceChildren(
+    ...profiles.list.map((profile) => {
+      const row = document.createElement('div');
+      row.className = 'profile';
+      const pick = document.createElement('button');
+      const face = document.createElement('i');
+      face.className = 'avatar';
+      avatar(face, profile);
+      const exams = attemptsOf(profile).length;
+      const about = document.createElement('small');
+      about.textContent = exams ? plural(exams, 'Examen terminé', 'Examens terminés') : 'Aucun Examen terminé';
+      const text = document.createElement('span');
+      text.append(profile.name, about);
+      pick.append(face, text);
+      pick.onclick = () => {
+        useProfile(profile.id);
+        el<HTMLDialogElement>('profiles').close();
+      };
+      const rename = document.createElement('button');
+      rename.className = 'link';
+      rename.textContent = 'Renommer';
+      rename.onclick = () => {
+        renaming = profile.id;
+        input('profile-name').value = profile.name;
+        refreshProfiles();
+        input('profile-name').focus();
+      };
+      row.append(pick, rename);
+      // Un profil qui a des scores ne se supprime pas, pour ne jamais perdre une progression.
+      if (attemptsLoaded && exams === 0 && profiles.list.length > 1) {
+        const remove = document.createElement('button');
+        remove.className = 'link danger';
+        remove.textContent = 'Supprimer';
+        remove.onclick = () => {
+          profiles.remove(profile.id);
+          renaming = null;
+          useProfile(profiles.current.id);
+        };
+        row.append(remove);
+      }
+      return row;
+    }),
+  );
+}
+
+function useProfile(id: string): void {
+  profiles.choose(id);
+  Object.assign(settings, loadSettings(id));
+  applySettings();
+  refreshProfiles();
+}
+
+button('open-profiles').onclick = () => {
+  renaming = null;
+  input('profile-name').value = '';
+  refreshProfiles();
+  el<HTMLDialogElement>('profiles').showModal();
+};
+el('profile-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = input('profile-name').value.trim();
+  if (!name) return;
+  if (renaming) profiles.rename(renaming, name);
+  else useProfile(profiles.add(name).id);
+  renaming = null;
+  input('profile-name').value = '';
+  refreshProfiles();
+});
+
 // --- Exercice et Examen ------------------------------------------------------
 
 const pianoHere = () => midi.state === 'detected' || midi.state === 'live';
@@ -469,6 +563,14 @@ function judge(note: number, from: Source): void {
   }
 }
 
+function judgeRelease(note: number): void {
+  showShort((game?.exercise ?? game?.exam)?.release(note, player.position) ?? []);
+}
+
+function showShort(notes: SongNote[]): void {
+  for (const n of notes) stage.hit(n.note, false, 'Trop court');
+}
+
 player.onTick = () => {
   if (!game) return;
   game.exam?.update(player.position, player.speed);
@@ -491,6 +593,7 @@ function settleExercise(): void {
 function pauseGame(seconds?: number): void {
   stopCountdown();
   if (player.playing) game?.exam?.excuse(player.position, player.speed, seconds);
+  (game?.exercise ?? game?.exam)?.forgetHolds();
   player.pause();
 }
 
@@ -597,18 +700,19 @@ function finishGame(): void {
   game.finished = true;
   hideNotice();
   if (game.exam) showExam(game.exam.finish(), game, current);
-  else showExercise(game.exercise!.errors);
+  else showExercise(game.exercise!);
   el<HTMLDialogElement>('result').showModal();
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 
-function showMeasures(errors: Map<number, number>, word: [string, string], open: ((measure: number) => void) | null): void {
+/** Une étiquette par mesure à retravailler, avec ses erreurs en toutes lettres. */
+function showMeasures(details: Map<number, string>, open: ((measure: number) => void) | null): void {
   el('result-measures').replaceChildren(
-    ...[...errors].sort((a, b) => a[0] - b[0]).map(([measure, count]) => {
+    ...[...details].sort((a, b) => a[0] - b[0]).map(([measure, text]) => {
       const item = document.createElement(open ? 'button' : 'span');
       const detail = document.createElement('small');
-      detail.textContent = plural(count, ...word);
+      detail.textContent = text;
       item.append(`Mesure ${measure}`, detail);
       if (open) item.onclick = () => open(measure);
       return item;
@@ -616,13 +720,20 @@ function showMeasures(errors: Map<number, number>, word: [string, string], open:
   );
 }
 
-function showExercise(errors: Map<number, number>): void {
+function showExercise({ errors, shorts }: Exercise): void {
+  const details = new Map<number, string>();
+  for (const m of new Set([...errors.keys(), ...shorts.keys()])) {
+    const parts = [];
+    if (errors.has(m)) parts.push(plural(errors.get(m)!, 'fausse note', 'fausses notes'));
+    if (shorts.has(m)) parts.push(plural(shorts.get(m)!, 'note trop courte', 'notes trop courtes'));
+    details.set(m, parts.join(', '));
+  }
   el('result-mode').textContent = 'Exercice terminé';
-  el('result-title').textContent = errors.size ? 'À retravailler' : 'Aucune fausse note';
-  el('result-text').textContent = errors.size ? 'Touche une mesure pour la rejouer.' : 'Tu as joué tout le passage sans te tromper.';
+  el('result-title').textContent = details.size ? 'À retravailler' : 'Aucune fausse note';
+  el('result-text').textContent = details.size ? 'Touche une mesure pour la rejouer.' : 'Tu as joué tout le passage sans te tromper.';
   el('result-details').replaceChildren();
   el('result-measures-title').textContent = '';
-  showMeasures(errors, ['fausse note', 'fausses notes'], (measure) => {
+  showMeasures(details, (measure) => {
     el<HTMLDialogElement>('result').close();
     startSong('exercise', current!.song.measures[measure - 1]);
   });
@@ -630,9 +741,9 @@ function showExercise(errors: Map<number, number>): void {
 
 function showExam(r: ExamResult, g: Game, entry: Entry): void {
   const speed = choice.speed;
-  const before = attempts.filter((a) => a.song === entry.id && a.hands === g.hands && a.speed === speed);
+  const before = attemptsOf(profiles.current).filter((a) => a.song === entry.id && a.hands === g.hands && a.speed === speed);
   const best = Math.max(-1, ...before.map((a) => a.score));
-  el('result-mode').textContent = `Examen, ${HANDS[g.hands]} à ${speed} %`;
+  el('result-mode').textContent = `${profiles.current.name}, Examen, ${HANDS[g.hands]} à ${speed} %`;
   el('result-title').textContent = `${r.score} %, ${levelOf(r.score)}`;
   el('result-text').textContent = [
     r.score >= VALIDATION_SCORE ? `Vitesse ${speed} % validée.` : `Il faut ${VALIDATION_SCORE} % pour valider cette vitesse.`,
@@ -643,6 +754,7 @@ function showExam(r: ExamResult, g: Game, entry: Entry): void {
     ...(Object.keys(QUALITY_LABEL) as Quality[]).map((q): [string, string] => [QUALITY_LABEL[q], String(r.counts[q])]),
     ['Manquées', String(r.missed)],
     ['Fausses notes', String(r.wrong)],
+    ['Trop courtes', String(r.short)],
     ['Justesse', `${r.accuracy} %`],
   ];
   el('result-details').replaceChildren(
@@ -655,10 +767,11 @@ function showExam(r: ExamResult, g: Game, entry: Entry): void {
     }),
   );
   el('result-measures-title').textContent = r.errors.size ? 'Mesures à retravailler' : '';
-  showMeasures(r.errors, ['erreur', 'erreurs'], null);
-  const { score, accuracy, counts, missed, wrong, total } = r;
+  showMeasures(new Map([...r.errors].map(([m, n]) => [m, plural(n, 'erreur')])), null);
+  const { score, accuracy, counts, missed, wrong, short, total } = r;
   const attempt: Attempt = {
-    song: entry.id, hands: g.hands, speed, score, accuracy, counts, missed, wrong, total,
+    profile: profiles.current.id,
+    song: entry.id, hands: g.hands, speed, score, accuracy, counts, missed, wrong, short, total,
     tolerance: g.tolerance, source: g.source, date: new Date().toISOString(),
   };
   attempts.push(attempt);
@@ -696,10 +809,11 @@ function segmented<T extends string | number>(id: string, options: [T, string][]
 }
 
 function refreshChoices(): void {
-  for (const [id, value] of [['seg-hands', choice.hands], ['seg-speed', choice.speed]] as const) {
+  for (const [id, value] of [['seg-hands', choice.hands], ['seg-other', choice.other], ['seg-speed', choice.speed]] as const) {
     el(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.value === String(value))));
   }
-  const scores = attempts.filter((a) => a.song === current?.id && a.hands === choice.hands && a.speed === choice.speed).map((a) => a.score);
+  el('other-hand').hidden = choice.hands === 'both';
+  const scores = attemptsOf(profiles.current).filter((a) => a.song === current?.id && a.hands === choice.hands && a.speed === choice.speed).map((a) => a.score);
   el('sheet-best').textContent = scores.length
     ? `Meilleur Examen, ${HANDS[choice.hands]} à ${choice.speed} % : ${Math.max(...scores)} %`
     : `Pas encore d’Examen, ${HANDS[choice.hands]} à ${choice.speed} %.`;
@@ -725,7 +839,7 @@ function showZoom(): void {
 }
 
 function applySettings(): void {
-  saveSettings(settings);
+  saveSettings(profiles.current.id, settings);
   const { locked, view } = settings;
   button('zoom-in').disabled = locked || view.size <= MIN_SIZE;
   button('zoom-out').disabled = button('zoom-full').disabled = locked || isFull(view);
@@ -776,6 +890,7 @@ function bindSettings(): void {
 // --- Branchements -----------------------------------------------------------
 
 segmented<HandChoice>('seg-hands', [['L', 'Gauche'], ['R', 'Droite'], ['both', 'Les deux']], (v) => (choice.hands = v));
+segmented<'play' | 'mute'>('seg-other', [['play', 'Jouée par Pianote'], ['mute', 'Silencieuse']], (v) => (choice.other = v));
 segmented<number>('seg-speed', SPEEDS.map((s) => [s, String(s)]), setSpeed);
 el('speed').replaceChildren(...SPEEDS.map((s) => new Option(`${s} %`, String(s))));
 el('speed').onchange = () => setSpeed(Number(el<HTMLSelectElement>('speed').value));
@@ -864,8 +979,15 @@ new ResizeObserver(() => {
 
 applySettings();
 refreshStatus();
+refreshProfiles();
+// À deux, on choisit qui joue à l'ouverture : un score ne va pas au mauvais profil.
+if (profiles.list.length > 1) el<HTMLDialogElement>('profiles').showModal();
 allAttempts()
-  .then((all) => (attempts = all))
+  .then((all) => {
+    attempts = all;
+    attemptsLoaded = true;
+    refreshProfiles();
+  })
   .catch(() => {});
 library
   .load()

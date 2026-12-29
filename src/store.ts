@@ -17,6 +17,8 @@ const ATTEMPTS = 'essais';
 
 /** Un Examen terminé. Rien n'est jamais effacé, pour les statistiques et les trophées à venir. */
 export interface Attempt {
+  /** Absent des essais faits avant les profils : ils appartiennent au premier. */
+  profile?: string;
   song: string;
   hands: 'L' | 'R' | 'both';
   speed: number;
@@ -25,6 +27,8 @@ export interface Attempt {
   counts: Record<string, number>;
   missed: number;
   wrong: number;
+  /** Absent des essais faits avant la version 0.4. */
+  short?: number;
   total: number;
   tolerance: string;
   source: 'piano' | 'touch';

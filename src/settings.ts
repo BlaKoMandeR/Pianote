@@ -1,3 +1,4 @@
+import { FIRST } from './profiles';
 import type { Tolerance } from './judge';
 import { FULL_VIEW, normalize, type View } from './view';
 
@@ -16,7 +17,7 @@ export interface Settings {
   view: View;
 }
 
-const KEY = 'pianote.reglages';
+const keyOf = (profile: string) => (profile === FIRST ? 'pianote.reglages' : `pianote.reglages.${profile}`);
 const DEFAULTS: Settings = {
   letters: true,
   touchSound: true,
@@ -30,9 +31,9 @@ const DEFAULTS: Settings = {
   view: FULL_VIEW,
 };
 
-export function loadSettings(): Settings {
+export function loadSettings(profile: string): Settings {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    const saved = JSON.parse(localStorage.getItem(keyOf(profile)) ?? '{}') as Partial<Settings>;
     const merged = { ...DEFAULTS, ...saved };
     const { start, size } = merged.view;
     merged.view = Number.isFinite(start) && Number.isFinite(size) ? normalize(merged.view) : FULL_VIEW;
@@ -42,9 +43,9 @@ export function loadSettings(): Settings {
   }
 }
 
-export function saveSettings(settings: Settings): void {
+export function saveSettings(profile: string, settings: Settings): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(settings));
+    localStorage.setItem(keyOf(profile), JSON.stringify(settings));
   } catch {
     // Stockage indisponible : l'application reste utilisable, sans mémoire des réglages.
   }
