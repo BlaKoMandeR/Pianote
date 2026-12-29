@@ -14,6 +14,20 @@ export interface StoredSong {
 const NAME = 'pianote';
 const SONGS = 'morceaux';
 const ATTEMPTS = 'essais';
+const LOOPS = 'boucles';
+
+/** Travail d'un passage, gardé à part des résultats du morceau. */
+export interface LoopRun {
+  profile: string;
+  song: string;
+  hands: 'L' | 'R' | 'both';
+  speed: number;
+  from: number;
+  to: number;
+  /** Erreurs à chaque tour terminé. */
+  turns: number[];
+  date: string;
+}
 
 /** Un Examen terminé. Rien n'est jamais effacé, pour les statistiques et les trophées à venir. */
 export interface Attempt {
@@ -37,10 +51,11 @@ export interface Attempt {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(NAME, 2);
+    const request = indexedDB.open(NAME, 3);
     request.onupgradeneeded = () => {
       const has = request.result.objectStoreNames;
       if (!has.contains(SONGS)) request.result.createObjectStore(SONGS, { keyPath: 'id' });
+      if (!has.contains(LOOPS)) request.result.createObjectStore(LOOPS, { autoIncrement: true });
       if (!has.contains(ATTEMPTS)) request.result.createObjectStore(ATTEMPTS, { autoIncrement: true });
     };
     request.onsuccess = () => resolve(request.result);
@@ -66,6 +81,8 @@ export const allSongs = () => run<StoredSong[]>(SONGS, 'readonly', (s) => s.getA
 export const saveSong = (song: StoredSong) => run(SONGS, 'readwrite', (s) => s.put(song));
 export const deleteSong = (id: string) => run(SONGS, 'readwrite', (s) => s.delete(id));
 export const allAttempts = () => run<Attempt[]>(ATTEMPTS, 'readonly', (s) => s.getAll());
+export const allLoops = () => run<LoopRun[]>(LOOPS, 'readonly', (s) => s.getAll());
+export const saveLoop = (loop: LoopRun) => run(LOOPS, 'readwrite', (s) => s.add(loop));
 export const saveAttempt = (attempt: Attempt) => run(ATTEMPTS, 'readwrite', (s) => s.add(attempt));
 
 const MAX_SIDE = 2000;

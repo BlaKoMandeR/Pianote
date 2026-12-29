@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN } from './builtin';
 import { parseMidi } from './midifile';
-import { firstFrom, measureAt } from './song';
+import { excerpt, firstFrom, measureAt } from './song';
 
 const varlen = (n: number) => (n < 128 ? [n] : [0x80 | (n >> 7), n & 127]);
 const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
@@ -79,5 +79,16 @@ describe('morceaux fournis', () => {
     const { notes } = BUILTIN[0]!.song;
     expect(notes[firstFrom(notes, 0)]!.start).toBe(0);
     expect(firstFrom(notes, 999)).toBe(notes.length);
+  });
+});
+
+describe('passage', () => {
+  it('garde les mesures choisies, à leur place', () => {
+    const song = BUILTIN[0]!.song;
+    const part = excerpt(song, 2, 3);
+    expect(part.start).toBe(song.measures[1]);
+    expect(part.duration).toBe(song.measures[3]);
+    expect(new Set(part.notes.map((n) => measureAt(song, n.start)))).toEqual(new Set([2, 3]));
+    expect(excerpt(song, 1, song.measures.length).notes).toHaveLength(song.notes.length);
   });
 });

@@ -219,7 +219,7 @@ async function imports() {
     await page.locator('#edit-category').selectOption({ index: 1 });
     await page.locator('#pick-cover').setInputFiles(`${SHOTS}/0-image.png`);
     await page.locator('#pick-background').setInputFiles(`${SHOTS}/0-image.png`);
-    await page.waitForFunction(() => document.querySelector('#sheet-art').style.backgroundImage.includes('blob:'));
+    await page.waitForFunction(() => ['#sheet-art', '#sheet-cover'].every((q) => document.querySelector(q).style.backgroundImage.includes('blob:')));
     await page.reload();
     await page.locator('.song', { hasText: 'Mon essai' }).click();
     assert.match(await page.locator('#sheet-cover').evaluate((n) => n.style.backgroundImage), /blob:/);
@@ -325,16 +325,77 @@ async function exam() {
     await page.locator('#result').waitFor();
     const text = await page.locator('#result').innerText();
     assert.match(text, /Manquées\s*1\s*Fausses notes\s*1/);
-    const score = Number(/(\d+) %,/.exec(text)[1]);
+    const score = Number(/(\d+)\s%,/.exec(text)[1]);
     assert.ok(score >= 36 && score <= 60, text);
     await shot('14-resultat');
     await page.locator('#result-leave').click();
-    assert.match(await page.locator('#sheet-best').textContent(), new RegExp(`${score} %`));
+    assert.match(await page.locator('#sheet-best').textContent(), new RegExp(`${score}\\s%`));
     await page.reload();
     await page.locator('.song', { hasText: 'Petit' }).click();
-    assert.match(await page.locator('#sheet-best').textContent(), new RegExp(`${score} %`));
+    assert.match(await page.locator('#sheet-best').textContent(), new RegExp(`${score}\\s%`));
   });
   await check('aucune erreur en examen', async () => assert.deepEqual(errors, []));
+}
+
+async function loop() {
+  const { page, errors, shot, send } = await open();
+  const key = async (n) => { await send('e', 0x90, n, 80); await send('e', 0x80, n, 0); };
+  const turn = () => page.locator('#loop-turn').textContent();
+  await check('passage : tours répétés, erreurs par tour, arrêt, sans score', async () => {
+    await page.locator('[data-song="hymne-a-la-joie"]').click();
+    await page.locator('#seg-hands [data-value="R"]').click();
+    await page.locator('#seg-speed [data-value="200"]').click();
+    await page.locator('#open-loop').click();
+    await page.locator('#loop-from').fill('2');
+    await page.locator('#loop-to').fill('2');
+    assert.equal(await page.locator('#loop-range').textContent(), 'Mesure 2');
+    await page.locator('#loop-to').fill('6');
+    await shot('20-passage');
+    await page.locator('#loop-to').fill('2');
+    await page.locator('#seg-turns [data-value="2"]').click();
+    await page.locator('#start-loop').click();
+    assert.equal(await turn(), 'Tour 1 sur 2');
+    const play = async () => { for (const n of [67, 65, 64, 62]) { await key(n); await page.waitForTimeout(420); } };
+    await page.waitForTimeout(1000);
+    await key(61);
+    await play();
+    await page.locator('#loop-turn', { hasText: 'Tour 2 sur 2' }).waitFor();
+    await page.waitForTimeout(1000);
+    await shot('21-tour');
+    await play();
+    await page.locator('#result').waitFor();
+    assert.match(await page.locator('#result-measures').textContent(), /Tour 11 erreurTour 2Sans erreur/);
+    await shot('22-tours');
+    // Recommencer, puis arrêter avant la fin du premier tour : retour à la fiche.
+    await page.locator('#result-again').click();
+    await page.locator('#stop-loop').click();
+    assert.match(await page.locator('#sheet-best').textContent(), /Pas encore/);
+    await page.locator('#open-loop').click();
+    assert.match(await page.locator('#loop-last').textContent(), /sans erreur au dernier tour/);
+  });
+  await check('aucune erreur avec le passage', async () => assert.deepEqual(errors, []));
+}
+
+async function speeds() {
+  const { page, errors, shot } = await open();
+  await check('vitesse réussie : valide les vitesses inférieures, pas les autres mains', async () => {
+    await page.evaluate(() => new Promise((done) => {
+      const r = indexedDB.open('pianote');
+      r.onsuccess = () => {
+        const t = r.result.transaction('essais', 'readwrite');
+        t.objectStore('essais').add({ song: 'hymne-a-la-joie', hands: 'both', speed: 75, score: 91, date: '' });
+        t.oncomplete = () => { r.result.close(); done(); };
+      };
+    }));
+    await page.reload();
+    await page.locator('[data-song="hymne-a-la-joie"]').click();
+    const valid = () => page.locator('#seg-speed .valid').allTextContents();
+    assert.deepEqual(await valid(), ['25', '50', '75']);
+    await shot('23-vitesses');
+    await page.locator('#seg-hands [data-value="R"]').click();
+    assert.deepEqual(await valid(), []);
+  });
+  await check('aucune erreur avec les vitesses', async () => assert.deepEqual(errors, []));
 }
 
 async function twoProfiles() {
@@ -344,7 +405,7 @@ async function twoProfiles() {
   await check('profils : scores et réglages séparés, morceaux communs', async () => {
     // Un résultat fait avant l'arrivée des profils.
     await page.evaluate(() => new Promise((done) => {
-      const r = indexedDB.open('pianote', 2);
+      const r = indexedDB.open('pianote');
       r.onsuccess = () => {
         const t = r.result.transaction('essais', 'readwrite');
         t.objectStore('essais').add({ song: 'hymne-a-la-joie', hands: 'both', speed: 100, score: 77, date: '' });
@@ -354,7 +415,7 @@ async function twoProfiles() {
     await page.reload();
     const song = () => page.locator('[data-song="hymne-a-la-joie"]').click();
     await song();
-    assert.match(await best(), /77 %/);
+    assert.match(await best(), /77\s%/);
     await page.locator('[data-home]').click();
     await page.locator('#open-profiles').click();
     await page.locator('.profile .link', { hasText: 'Renommer' }).click();
@@ -379,7 +440,7 @@ async function twoProfiles() {
     await page.locator('.profile', { hasText: 'Alex' }).locator('button').first().click();
     assert.equal(await letters(), true);
     await song();
-    assert.match(await best(), /77 %/);
+    assert.match(await best(), /77\s%/);
   });
   await check('aucune erreur avec les profils', async () => assert.deepEqual(errors, []));
 }
@@ -431,7 +492,7 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, exercise, longNote, exam, twoProfiles, unplugged, noMidi };
+  const groups = { keyboard, songs, imports, exercise, longNote, exam, loop, speeds, twoProfiles, unplugged, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
   const results = await Promise.allSettled(chosen.map((name) => groups[name]()));;
   const failed = results.filter((r) => r.status === 'rejected');

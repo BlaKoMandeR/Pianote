@@ -14,6 +14,8 @@ export interface Settings {
   /** Flou du fond, en points. */
   blur: number;
   tolerance: Tolerance;
+  /** Score d'Examen qui valide une vitesse. */
+  threshold: number;
   view: View;
 }
 
@@ -28,6 +30,7 @@ const DEFAULTS: Settings = {
   dim: 60,
   blur: 6,
   tolerance: 'normale',
+  threshold: 90,
   view: FULL_VIEW,
 };
 

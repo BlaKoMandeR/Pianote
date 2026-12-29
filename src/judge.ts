@@ -24,8 +24,6 @@ const HOLD: Record<Tolerance, number> = { stricte: 0.85, normale: 0.7, souple: 0
 /** Une note juste mais relâchée trop tôt garde cette part de ses points. */
 const SHORT_FACTOR = 0.5;
 
-export const VALIDATION_SCORE = 90;
-
 export type Quality = 'perfect' | 'great' | 'good' | 'early' | 'late';
 export const QUALITY_LABEL: Record<Quality, string> = {
   perfect: 'Parfait',
@@ -263,6 +261,8 @@ export interface ExamResult {
   /** Notes longues justes, mais relâchées trop tôt. */
   short: number;
   total: number;
+  /** Écart moyen en millisecondes : négatif en avance, positif en retard. */
+  drift: number;
   /** Erreurs par mesure : fausses notes, notes manquées ou trop courtes. */
   errors: Map<number, number>;
 }
@@ -273,6 +273,7 @@ export class Exam {
   private readonly byNote = new Map<SongNote, Expected>();
   private readonly wrongIn = new Map<number, number>();
   private wrong = 0;
+  private gaps: number[] = [];
   private readonly holds: Holds;
   private readonly window: number;
 
@@ -330,6 +331,7 @@ export class Exam {
       return 'wrong';
     }
     const ms = (gap * 1000) / FACTOR[this.tolerance];
+    this.gaps.push(((position - best.start) / rate) * 1000);
     const side = position < best.start ? 'early' : 'late';
     best.result = ms <= PERFECT_MS ? 'perfect' : ms <= GREAT_MS ? 'great' : ms <= GOOD_MS ? 'good' : side;
     this.holds.start(longest(best));
@@ -386,6 +388,7 @@ export class Exam {
       wrong: this.wrong,
       short,
       total,
+      drift: Math.round(this.gaps.reduce((a, b) => a + b, 0) / Math.max(1, this.gaps.length)),
       errors,
     };
   }

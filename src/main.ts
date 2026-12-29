@@ -3,7 +3,7 @@ import { CATEGORIES } from './art';
 import { fit } from './canvas';
 import { Diagnostic } from './diagnostic';
 import { PressedKeys } from './keys-state';
-import { Exam, Exercise, QUALITY_LABEL, VALIDATION_SCORE, levelOf, type ExamResult, type Quality, type Tolerance } from './judge';
+import { Exam, Exercise, QUALITY_LABEL, levelOf, type ExamResult, type Quality, type Tolerance } from './judge';
 import { Library, type Entry } from './library';
 import { MidiInput, type MidiState, type Received } from './midi';
 import { Minimap } from './minimap';
@@ -11,9 +11,9 @@ import { frenchOf, isOnKeyboard, keyOf, letterOf, octaveOf } from './notes';
 import { LEAD_IN, Player } from './player';
 import { FIRST, Profiles, type Profile } from './profiles';
 import { loadSettings, saveSettings } from './settings';
-import { measureAt, type Hand, type SongNote } from './song';
+import { excerpt, measureAt, type Hand, type SongNote } from './song';
 import { Stage } from './stage';
-import { allAttempts, saveAttempt, type Attempt } from './store';
+import { allAttempts, allLoops, saveAttempt, saveLoop, type Attempt, type LoopRun } from './store';
 import { Synth } from './synth';
 import { FULL_VIEW, isFull, MIN_SIZE, viewFor, zoom, type View } from './view';
 
@@ -33,6 +33,11 @@ type HandChoice = 'L' | 'R' | 'both';
 type Mode = 'listen' | 'exercise' | 'exam';
 type Source = 'piano' | 'touch';
 const HANDS: Record<HandChoice, string> = { L: 'main gauche', R: 'main droite', both: 'deux mains' };
+const TURNS = [2, 5, 10, 0];
+/** Élan avant chaque tour d'un passage, en secondes de morceau. */
+const LOOP_LEAD = 1.5;
+/** En dessous de cet écart moyen, on ne donne pas de conseil de rythme. */
+const DRIFT_MS = 25;
 const COUNTDOWN = ['3', '2', '1', 'GO !'];
 const COUNTDOWN_MS = 900;
 /** Notes à ne pas compter avant une coupure : elle peut être détectée avec un peu de retard. */
@@ -52,7 +57,19 @@ interface Game {
   /** Le passage au tactile a été refusé ou déjà proposé. */
   touchOffered: boolean;
   finished: boolean;
+  loop: Loop | null;
 }
+
+/** Passage répété. `count` vaut 0 pour une répétition sans fin. */
+interface Loop {
+  from: number;
+  to: number;
+  count: number;
+  /** Erreurs de chaque tour terminé. */
+  turns: number[];
+}
+const passage = { from: 1, to: 1, count: 5 };
+let loops: LoopRun[] = [];
 let game: Game | null = null;
 let attempts: Attempt[] = [];
 let attemptsLoaded = false;
@@ -283,19 +300,21 @@ async function changeCurrent(action: (id: string) => Promise<void>): Promise<voi
   }
 }
 
-function startSong(mode: Mode, from?: number): void {
+function startSong(mode: Mode, from?: number, loop: Loop | null = null): void {
   if (!current) return;
-  const { song, background } = current;
+  const { background } = current;
+  const part = loop && excerpt(current.song, loop.from, loop.to);
+  const song = part ?? current.song;
   const { hands } = choice;
   const mine = (hand: Hand) => hands === 'both' || hand === hands;
   const toPlay = song.notes.filter((n) => mine(n.hand));
-  if (toPlay.length === 0) return message('sheet-message', `Ce morceau n’a aucune note pour la ${HANDS[hands]}.`);
+  if (toPlay.length === 0) return message('sheet-message', `Il n’y a aucune note à jouer ici, ${HANDS[hands]}.`);
   message('sheet-message');
   stopCountdown();
   hideNotice();
   const exercise = mode === 'exercise' ? new Exercise(song, toPlay, settings.tolerance) : null;
   const exam = mode === 'exam' ? new Exam(song, toPlay, settings.tolerance) : null;
-  game = { mode, hands, exercise, exam, tolerance: settings.tolerance, source: pianoHere() ? 'piano' : 'touch', lost: false, touchOffered: false, finished: false };
+  game = { mode, hands, exercise, exam, tolerance: settings.tolerance, source: pianoHere() ? 'piano' : 'touch', lost: false, touchOffered: false, finished: false, loop };
   player.load(song);
   // En Écoute, Pianote joue tout. Sinon, il joue l'autre main, si l'utilisateur le veut.
   player.audible = (hand) => mode === 'listen' || (choice.other === 'play' && !mine(hand));
@@ -303,8 +322,9 @@ function startSong(mode: Mode, from?: number): void {
   stage.canScrub = mode !== 'exam';
   stage.autoSparks = mode === 'listen';
   stage.mark = (n) => {
-    if ((exercise ?? exam)?.isShort(n)) return 'missed';
-    if (exercise) return exercise.isDone(n) ? 'good' : null;
+    // L'Exercice est remplacé à chaque tour d'un passage.
+    if ((game?.exercise ?? exam)?.isShort(n)) return 'missed';
+    if (game?.exercise) return game.exercise.isDone(n) ? 'good' : null;
     const result = exam?.resultOf(n);
     if (!result || result === 'excused') return null;
     return result === 'missed' ? 'missed' : 'good';
@@ -320,8 +340,10 @@ function startSong(mode: Mode, from?: number): void {
       setView(viewFor(keyOf(Math.min(...notes))!.x, last.x + last.width));
     }
   }
+  showTurn();
   if (exercise) {
     if (from !== undefined) player.seek(exercise.goTo(from));
+    if (part) player.seek(part.start - LOOP_LEAD);
     player.barrier = exercise.barrier;
   }
   player.play();
@@ -329,6 +351,7 @@ function startSong(mode: Mode, from?: number): void {
 
 function openFree(): void {
   game = null;
+  showTurn();
   player.pause();
   player.song = null;
   synth.unlock();
@@ -697,12 +720,135 @@ function watchPiano(): void {
 player.onEnd = finishGame;
 function finishGame(): void {
   if (!game || !current || game.mode === 'listen' || game.finished) return;
+  if (game.loop && nextTurn(game.loop)) return;
   game.finished = true;
   hideNotice();
-  if (game.exam) showExam(game.exam.finish(), game, current);
+  showTurn();
+  if (game.loop) showLoop(game.loop, game, current);
+  else if (game.exam) showExam(game.exam.finish(), game, current);
   else showExercise(game.exercise!);
   el<HTMLDialogElement>('result').showModal();
 }
+
+/** Note le tour qui vient de finir et lance le suivant. Renvoie faux quand tous les tours sont faits. */
+function nextTurn(loop: Loop): boolean {
+  const done = game!.exercise!;
+  loop.turns.push([...done.errors.values(), ...done.shorts.values()].reduce((a, b) => a + b, 0));
+  if (loop.count && loop.turns.length >= loop.count) return false;
+  const part = excerpt(current!.song, loop.from, loop.to);
+  game!.exercise = new Exercise(part, part.notes.filter((n) => stage.shows(n.hand)), game!.tolerance);
+  player.barrier = game!.exercise.barrier;
+  player.seek(part.start - LOOP_LEAD);
+  showTurn();
+  player.play();
+  return true;
+}
+
+function showTurn(): void {
+  const loop = game?.loop;
+  el('loop-bar').hidden = !loop || game!.finished;
+  if (loop) el('loop-turn').textContent = `Tour ${loop.turns.length + 1}${loop.count ? ` sur ${loop.count}` : ''}`;
+}
+
+/** Arrête le passage. Le tour en cours, incomplet, ne compte pas. */
+function stopLoop(): void {
+  if (!game?.loop || !current) return;
+  pauseGame();
+  hideNotice();
+  if (game.loop.turns.length === 0) return leaveGame();
+  game.finished = true;
+  showTurn();
+  showLoop(game.loop, game, current);
+  el<HTMLDialogElement>('result').showModal();
+}
+
+const rangeName = (from: number, to: number) => (from === to ? `Mesure ${from}` : `Mesures ${from} à ${to}`);
+const errorCount = (n: number) => (n ? plural(n, 'erreur') : 'Sans erreur');
+
+function showLoop({ from, to, turns }: Loop, g: Game, entry: Entry): void {
+  const last = turns.at(-1)!;
+  el('result-mode').textContent = `${rangeName(from, to)}, ${HANDS[g.hands]} à ${choice.speed}\u00a0%`;
+  el('result-title').textContent = plural(turns.length, 'tour terminé', 'tours terminés');
+  el('result-text').textContent = last === 0
+    ? 'Le dernier tour est sans erreur.'
+    : last < turns[0]! ? 'Tu fais moins d’erreurs qu’au premier tour.' : 'Essaie une vitesse plus lente ou un passage plus court.';
+  el('result-details').replaceChildren();
+  el('result-measures-title').textContent = '';
+  el('result-measures').replaceChildren(
+    ...turns.map((errors, i) => {
+      const item = document.createElement('span');
+      const detail = document.createElement('small');
+      detail.textContent = errorCount(errors);
+      item.append(`Tour ${i + 1}`, detail);
+      return item;
+    }),
+  );
+  const run: LoopRun = {
+    profile: profiles.current.id, song: entry.id, hands: g.hands, speed: choice.speed, from, to, turns, date: new Date().toISOString(),
+  };
+  loops.push(run);
+  saveLoop(run).catch(() => {
+    el('result-text').textContent += ' Ce travail n’a pas pu être enregistré sur l’iPad.';
+  });
+}
+
+function openLoop(): void {
+  if (!current) return;
+  const count = current.song.measures.length;
+  for (const id of ['loop-from', 'loop-to']) input(id).max = String(count);
+  passage.from = Math.min(passage.from, count);
+  if (passage.to === 1 || passage.to > count) passage.to = Math.min(count, passage.from + 1);
+  refreshLoop();
+  el<HTMLDialogElement>('loop').showModal();
+}
+
+function refreshLoop(): void {
+  const { from, to, count } = passage;
+  input('loop-from').value = String(from);
+  input('loop-to').value = String(to);
+  el('loop-range').textContent = rangeName(from, to);
+  // Les curseurs font 34 points de large : la bande colorée suit leur centre.
+  const at = (m: number) => {
+    const part = (m - 1) / Math.max(1, Number(input('loop-to').max) - 1);
+    return `calc(17px + ${part} * (100% - 34px))`;
+  };
+  el('loop-track').style.setProperty('--a', at(from));
+  el('loop-track').style.setProperty('--b', at(to));
+  // Les deux curseurs au même endroit, à droite : celui de début doit rester attrapable.
+  input('loop-from').style.zIndex = from === to && from > 1 ? '1' : '';
+  el('seg-turns').querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.value === String(count))));
+  const last = loops.findLast(
+    (l) => l.profile === profiles.current.id && l.song === current?.id && l.hands === choice.hands && l.from === from && l.to === to,
+  );
+  el('loop-last').textContent = last
+    ? `La dernière fois, à ${last.speed}\u00a0% : ${errorCount(last.turns.at(-1)!).toLowerCase()} au dernier tour.`
+    : 'Tu n’as pas encore travaillé ce passage.';
+}
+
+function bindLoop(): void {
+  input('loop-from').oninput = () => {
+    passage.from = Number(input('loop-from').value);
+    passage.to = Math.max(passage.to, passage.from);
+    refreshLoop();
+  };
+  input('loop-to').oninput = () => {
+    passage.to = Number(input('loop-to').value);
+    passage.from = Math.min(passage.from, passage.to);
+    refreshLoop();
+  };
+  button('open-loop').onclick = openLoop;
+  button('stop-loop').onclick = stopLoop;
+  button('start-loop').onclick = () => {
+    el<HTMLDialogElement>('loop').close();
+    startSong('exercise', undefined, { ...passage, turns: [] });
+  };
+}
+
+/** Plus haute vitesse réussie en Examen pour les mains choisies. Elle valide aussi toutes celles en dessous. */
+const validatedSpeed = () =>
+  Math.max(0, ...attemptsOf(profiles.current)
+    .filter((a) => a.song === current?.id && a.hands === choice.hands && a.score >= settings.threshold)
+    .map((a) => a.speed));
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 
@@ -743,19 +889,22 @@ function showExam(r: ExamResult, g: Game, entry: Entry): void {
   const speed = choice.speed;
   const before = attemptsOf(profiles.current).filter((a) => a.song === entry.id && a.hands === g.hands && a.speed === speed);
   const best = Math.max(-1, ...before.map((a) => a.score));
-  el('result-mode').textContent = `${profiles.current.name}, Examen, ${HANDS[g.hands]} à ${speed} %`;
-  el('result-title').textContent = `${r.score} %, ${levelOf(r.score)}`;
+  el('result-mode').textContent = `${profiles.current.name}, Examen, ${HANDS[g.hands]} à ${speed}\u00a0%`;
+  el('result-title').textContent = `${r.score}\u00a0%, ${levelOf(r.score)}`;
   el('result-text').textContent = [
-    r.score >= VALIDATION_SCORE ? `Vitesse ${speed} % validée.` : `Il faut ${VALIDATION_SCORE} % pour valider cette vitesse.`,
-    best >= 0 && r.score > best ? `Nouveau record, l’ancien était de ${best} %.` : '',
-    best >= 0 && r.score <= best ? `Ton record est de ${best} %.` : '',
+    r.score >= settings.threshold
+      ? `Vitesse ${speed}\u00a0% validée${speed > SPEEDS[0]! ? ', avec toutes celles en dessous' : ''}.`
+      : `Il faut ${settings.threshold}\u00a0% pour valider cette vitesse.`,
+    best >= 0 && r.score > best ? `Nouveau record, l’ancien était de ${best}\u00a0%.` : '',
+    best >= 0 && r.score <= best ? `Ton record est de ${best}\u00a0%.` : '',
+    Math.abs(r.drift) >= DRIFT_MS ? `Tu joues plutôt en ${r.drift < 0 ? 'avance' : 'retard'}, de ${Math.abs(r.drift)} millièmes de seconde en moyenne.` : '',
   ].filter(Boolean).join(' ');
   const rows: [string, string][] = [
     ...(Object.keys(QUALITY_LABEL) as Quality[]).map((q): [string, string] => [QUALITY_LABEL[q], String(r.counts[q])]),
     ['Manquées', String(r.missed)],
     ['Fausses notes', String(r.wrong)],
     ['Trop courtes', String(r.short)],
-    ['Justesse', `${r.accuracy} %`],
+    ['Justesse', `${r.accuracy}\u00a0%`],
   ];
   el('result-details').replaceChildren(
     ...rows.flatMap(([name, value]) => {
@@ -813,10 +962,13 @@ function refreshChoices(): void {
     el(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.value === String(value))));
   }
   el('other-hand').hidden = choice.hands === 'both';
+  const reached = validatedSpeed();
+  el('seg-speed').querySelectorAll('button').forEach((b) => b.classList.toggle('valid', Number(b.dataset.value) <= reached));
   const scores = attemptsOf(profiles.current).filter((a) => a.song === current?.id && a.hands === choice.hands && a.speed === choice.speed).map((a) => a.score);
-  el('sheet-best').textContent = scores.length
-    ? `Meilleur Examen, ${HANDS[choice.hands]} à ${choice.speed} % : ${Math.max(...scores)} %`
-    : `Pas encore d’Examen, ${HANDS[choice.hands]} à ${choice.speed} %.`;
+  const best = scores.length
+    ? `Meilleur Examen, ${HANDS[choice.hands]} à ${choice.speed}\u00a0% : ${Math.max(...scores)}\u00a0%`
+    : `Pas encore d’Examen, ${HANDS[choice.hands]} à ${choice.speed}\u00a0%.`;
+  el('sheet-best').textContent = reached ? `${best}${scores.length ? '.' : ''} Vitesses validées jusqu’à ${reached}\u00a0%.` : best;
   el<HTMLSelectElement>('speed').value = String(choice.speed);
 }
 
@@ -850,6 +1002,7 @@ function applySettings(): void {
   input('set-sound').checked = settings.touchSound;
   input('set-background').checked = settings.showBackground;
   el<HTMLSelectElement>('set-tolerance').value = settings.tolerance;
+  el<HTMLSelectElement>('set-threshold').value = String(settings.threshold);
   input('set-volume').value = String(settings.volume);
   input('set-dim').value = String(settings.dim);
   input('set-blur').value = String(settings.blur);
@@ -878,6 +1031,11 @@ function bindSettings(): void {
     settings.tolerance = el<HTMLSelectElement>('set-tolerance').value as Tolerance;
     applySettings();
   };
+  el('set-threshold').onchange = () => {
+    settings.threshold = Number(el<HTMLSelectElement>('set-threshold').value);
+    applySettings();
+    refreshChoices();
+  };
   const sliders = { 'set-volume': 'volume', 'set-dim': 'dim', 'set-blur': 'blur' } as const;
   for (const [id, key] of Object.entries(sliders)) {
     input(id).oninput = () => {
@@ -892,7 +1050,7 @@ function bindSettings(): void {
 segmented<HandChoice>('seg-hands', [['L', 'Gauche'], ['R', 'Droite'], ['both', 'Les deux']], (v) => (choice.hands = v));
 segmented<'play' | 'mute'>('seg-other', [['play', 'Jouée par Pianote'], ['mute', 'Silencieuse']], (v) => (choice.other = v));
 segmented<number>('seg-speed', SPEEDS.map((s) => [s, String(s)]), setSpeed);
-el('speed').replaceChildren(...SPEEDS.map((s) => new Option(`${s} %`, String(s))));
+el('speed').replaceChildren(...SPEEDS.map((s) => new Option(`${s}\u00a0%`, String(s))));
 el('speed').onchange = () => setSpeed(Number(el<HTMLSelectElement>('speed').value));
 el('edit-category').replaceChildren(...Object.keys(CATEGORIES).map((c) => new Option(c, c)));
 
@@ -952,11 +1110,16 @@ button('open-diagnostic').onclick = () => {
 button('connect').onclick = () => void midi.connect();
 button('reconnect').onclick = () => void midi.connect();
 each('[data-close]', (b) => (b.onclick = () => b.closest('dialog')!.close()));
+segmented<number>('seg-turns', TURNS.map((n) => [n, n ? String(n) : 'Sans fin']), (n) => {
+  passage.count = n;
+  refreshLoop();
+});
+bindLoop();
 bindSettings();
 
 button('result-again').onclick = () => {
   el<HTMLDialogElement>('result').close();
-  startSong(game!.mode);
+  startSong(game!.mode, undefined, game!.loop && { ...game!.loop, turns: [] });
 };
 button('result-leave').onclick = () => {
   el<HTMLDialogElement>('result').close();
@@ -988,6 +1151,9 @@ allAttempts()
     attemptsLoaded = true;
     refreshProfiles();
   })
+  .catch(() => {});
+allLoops()
+  .then((all) => (loops = all))
   .catch(() => {});
 library
   .load()

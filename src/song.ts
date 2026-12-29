@@ -33,6 +33,19 @@ export const swapHands = (song: Song): Song => ({
   notes: song.notes.map((n) => ({ ...n, hand: n.hand === 'L' ? 'R' : 'L' })),
 });
 
+/** Garde seulement les mesures `from` à `to`, comptées à partir de 1, à leur place dans le morceau. */
+export function excerpt(song: Song, from: number, to: number): Song & { start: number } {
+  const start = song.measures[from - 1] ?? 0;
+  const duration = song.measures[to] ?? song.duration;
+  return {
+    ...song,
+    start,
+    duration,
+    notes: song.notes.filter((n) => n.start >= start - 0.02 && n.start < duration - 0.02),
+    measures: song.measures.filter((m) => m < duration - 0.01),
+  };
+}
+
 /** Numéro de la mesure en cours, à partir de 1. */
 export function measureAt(song: Song, time: number): number {
   let low = 0;

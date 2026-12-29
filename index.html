@@ -7,6 +7,7 @@
     <meta name="theme-color" content="#0d0e12" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <title>Pianote</title>
   </head>
@@ -21,7 +22,7 @@
 
     <section id="library" class="screen">
       <header>
-        <h1>Pianote</h1>
+        <h1><svg class="logo" viewBox="96 92 320 326" aria-hidden="true"><path d="M118 262h88v126a18 18 0 0 1-18 18h-52a18 18 0 0 1-18-18z" fill="#fff"/><path d="M212 262h88v126a18 18 0 0 1-18 18h-52a18 18 0 0 1-18-18z" fill="#fff"/><path d="M306 262h88v126a18 18 0 0 1-18 18h-52a18 18 0 0 1-18-18z" fill="#fff"/><path d="M183 262h52v72a10 10 0 0 1-10 10h-32a10 10 0 0 1-10-10z" fill="#0d0e12"/><path d="M277 262h52v72a10 10 0 0 1-10 10h-32a10 10 0 0 1-10-10z" fill="#0d0e12"/><path d="M256 262C256 236 254 220 256 204" stroke="#3ddc97" stroke-width="18" stroke-linecap="round" fill="none"/><g transform="translate(256 196) rotate(-38)"><path d="M0 0C25.56 -58 96.56 -58 142 0Z" fill="#7df0c0"/><path d="M0 0C25.56 58 96.56 58 142 0Z" fill="#3ddc97"/></g><g transform="translate(256 216) rotate(-146)"><path d="M0 0C22.32 -52 84.3 -52 124 0Z" fill="#3ddc97"/><path d="M0 0C22.32 52 84.3 52 124 0Z" fill="#7df0c0"/></g></svg>Pianote</h1>
         <button id="open-profiles" class="glass pill" aria-label="Changer de profil"><i class="avatar"></i><span></span></button>
         <button id="open-free" class="glass pill">Clavier</button>
         <button class="glass pill status" data-status><i></i><span></span></button>
@@ -66,7 +67,10 @@
             <button id="start-exercise" class="primary">Exercice<small>Le morceau t'attend</small></button>
             <button id="start-exam" class="primary exam">Examen<small>Sans attendre, avec un score</small></button>
           </div>
-          <button id="start-listen" class="link">Écouter le morceau</button>
+          <div class="more">
+            <button id="open-loop" class="link">Travailler un passage</button>
+            <button id="start-listen" class="link">Écouter le morceau</button>
+          </div>
           <p id="sheet-message" class="message" role="alert" hidden></p>
         </div>
       </div>
@@ -94,6 +98,7 @@
         <button id="zoom-lock" aria-pressed="false">Verrouiller</button>
       </div>
       <div id="last" class="last"></div>
+      <div id="loop-bar" class="glass loop-bar" hidden><span id="loop-turn"></span><button id="stop-loop">Arrêter</button></div>
       <div id="notice" class="glass notice" role="status" hidden><p id="notice-text"></p><div id="notice-actions"></div></div>
       <div id="countdown" class="countdown" role="status" hidden></div>
       <div id="hint" class="hint">
@@ -115,6 +120,20 @@
       </div>
     </dialog>
 
+    <dialog id="loop">
+      <div class="head"><h2>Travailler un passage</h2><button class="link" data-close>Fermer</button></div>
+      <p id="loop-range" class="loop-range"></p>
+      <div class="range" id="loop-track">
+        <input id="loop-from" type="range" min="1" step="1" aria-label="Première mesure" />
+        <input id="loop-to" type="range" min="1" step="1" aria-label="Dernière mesure" />
+      </div>
+      <h3>Nombre de tours</h3>
+      <div id="seg-turns" class="glass seg" role="radiogroup" aria-label="Nombre de tours"></div>
+      <p id="loop-last" class="info"></p>
+      <button id="start-loop" class="primary wide">Commencer</button>
+      <p class="version">Le passage recommence tout seul et attend tes notes, comme en Exercice. Il ne change pas tes scores.</p>
+    </dialog>
+
     <dialog id="profiles">
       <div class="head"><h2>Qui joue ?</h2><button class="link" data-close>Fermer</button></div>
       <div id="profile-list"></div>
@@ -129,6 +148,7 @@
       <div class="head"><h2>Réglages</h2><button class="link" data-close>Fermer</button></div>
       <label><span>Lettres sur les touches et les notes</span><input id="set-letters" type="checkbox" role="switch" /></label>
       <label><span>Tolérance du jeu</span><select id="set-tolerance"><option value="stricte">Stricte</option><option value="normale">Normale</option><option value="souple">Souple</option></select></label>
+      <label><span>Score pour valider une vitesse</span><select id="set-threshold"><option value="80">80 %</option><option value="85">85 %</option><option value="90">90 %</option><option value="95">95 %</option></select></label>
       <label><span>Éclats lumineux</span><input id="set-effects" type="checkbox" role="switch" /></label>
       <label><span>Son du clavier à l'écran</span><input id="set-sound" type="checkbox" role="switch" /></label>
       <label><span>Volume de Pianote</span><input id="set-volume" type="range" min="0" max="100" /></label>
@@ -136,7 +156,7 @@
       <label><span>Assombrir le fond</span><input id="set-dim" type="range" min="0" max="90" /></label>
       <label><span>Flouter le fond</span><input id="set-blur" type="range" min="0" max="30" /></label>
       <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
-      <p class="version">Version 0.4, phase 3</p>
+      <p class="version">Version 0.5, phase 4</p>
     </dialog>
 
     <dialog id="diagnostic">
