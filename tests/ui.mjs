@@ -898,6 +898,20 @@ async function backdrop() {
     await page.waitForTimeout(500);
     await shot('48-fond');
   });
+  await check('fond : les deux morceaux fournis ont le leur, différent de la bannière', async () => {
+    for (const id of ['hymne-a-la-joie', 'au-clair-de-la-lune']) {
+      await page.locator('#leave').click();
+      await page.locator('[data-home]').click();
+      const card = page.locator(`[data-song="${id}"]`).first();
+      const cover = await card.locator('.art').evaluate((e) => e.style.backgroundImage);
+      await card.click();
+      await page.locator('#start-listen').click();
+      const image = await page.locator('#backdrop div').evaluate((e) => e.style.backgroundImage);
+      assert.ok(image.includes('svg') && image !== cover);
+      await page.waitForTimeout(3500);
+      await shot(`50-fond-${id}`);
+    }
+  });
   await check('aucune erreur avec le fond', async () => assert.deepEqual(errors, []));
 }
 

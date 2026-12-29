@@ -69,7 +69,7 @@ export class Library {
       stored,
       song: stored.swapped ? swapHands(base.song) : base.song,
       cover,
-      background: url(stored.background) ?? artUrl(theme),
+      background: url(stored.background) ?? artUrl(theme, 'background'),
     };
   }
 
