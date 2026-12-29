@@ -23,7 +23,11 @@ export interface Settings {
   /** Durée de morceau visible au-dessus du clavier, en secondes. */
   ahead: number;
   view: View;
+  /** Ordre des morceaux dans la bibliothèque. */
+  order: Order;
 }
+
+export type Order = 'title' | 'easy' | 'hard';
 
 export const keyOf = (profile: string) => (profile === FIRST ? 'pianote.reglages' : `pianote.reglages.${profile}`);
 const DEFAULTS: Settings = {
@@ -41,6 +45,7 @@ const DEFAULTS: Settings = {
   otherVolume: 100,
   ahead: 3.4,
   view: FULL_VIEW,
+  order: 'title',
 };
 
 export function loadSettings(profile: string): Settings {

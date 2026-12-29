@@ -45,6 +45,21 @@ it('range le morceau, puis ne recrée rien au lot suivant', async () => {
   expect(await db[0]!.background!.text()).toBe('c');
 });
 
+it('corrige le niveau quand le lot le change, sans toucher à un niveau choisi à la main', async () => {
+  const db: StoredSong[] = [];
+  const lot = (difficulte: string) => run(db, list([{ ...row, difficulte }]), file('Été.mid', midi(60)));
+  await lot('Facile');
+  expect((await lot('Avancé')).updated).toEqual(['Été']);
+  expect(db[0]!.level).toBe('Avancé');
+  db[0]!.level = 'Débutant';
+  expect((await lot('Avancé')).same).toEqual(['Été']);
+  expect(db[0]!.level).toBe('Débutant');
+  // Morceau ajouté avant que Pianote retienne le niveau du lot.
+  delete db[0]!.given!.level;
+  expect((await lot('Facile')).updated).toEqual(['Été']);
+  expect(db[0]).toMatchObject({ level: 'Facile', given: { level: 'Facile' } });
+});
+
 it('garde la musique ajoutée à la main et complète ses images', async () => {
   const music = midi(70).buffer;
   const db: StoredSong[] = [{ id: 'x', title: 'été', artist: 'MOI', midi: music, category: 'Autres' }];

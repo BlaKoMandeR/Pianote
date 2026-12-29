@@ -1,6 +1,6 @@
 import './style.css';
 import { AddSong } from './add';
-import { CATEGORIES } from './art';
+import { CATEGORIES, LEVELS } from './art';
 import { makeBackup, restoreBackup } from './backup';
 import { fit } from './canvas';
 import { Diagnostic } from './diagnostic';
@@ -13,7 +13,7 @@ import { frenchOf, isOnKeyboard, keyOf, letterOf, octaveOf } from './notes';
 import { LEAD_IN, Player } from './player';
 import { SPEEDS, TROPHIES, trophiesFor, validated, type Hands as HandChoice, type Trophy } from './progress';
 import { FIRST, Profiles, type Profile } from './profiles';
-import { loadSettings, saveSettings } from './settings';
+import { loadSettings, saveSettings, type Order } from './settings';
 import { excerpt, measureAt, type Hand, type SongNote } from './song';
 import { Shelf } from './shelf';
 import { Stage } from './stage';
@@ -345,6 +345,32 @@ function renderShelf(): void {
   nav.scrollLeft = scrollLeft;
 }
 
+const ORDERS: [Order, string][] = [['title', 'Par titre'], ['easy', 'Du plus facile au plus difficile'], ['hard', 'Du plus difficile au plus facile']];
+
+function orderChoice(): HTMLElement {
+  const select = h('select', { label: 'Trier les morceaux' }, ...ORDERS.map(([id, name]) => new Option(name, id)));
+  select.id = 'order';
+  select.value = settings.order;
+  select.onchange = () => {
+    settings.order = select.value as Order;
+    applySettings();
+    renderLibrary();
+  };
+  return h('label', { class: 'order' }, 'Trier :', select);
+}
+
+/** Les cartes dans l'ordre choisi. Par difficulté, chaque niveau a son titre ; les morceaux sans niveau sont à la fin. */
+function ordered(entries: Entry[]): HTMLElement[] {
+  const sorted = [...entries].sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+  if (settings.order === 'title') return sorted.map(songCard);
+  const levels = settings.order === 'easy' ? LEVELS : [...LEVELS].reverse();
+  const groups: [string, Entry[]][] = [
+    ...levels.map((l): [string, Entry[]] => [l, sorted.filter((e) => e.level === l)]),
+    ['Difficulté non précisée', sorted.filter((e) => !LEVELS.includes(e.level))],
+  ];
+  return groups.flatMap(([name, songs]) => (songs.length ? [h('h2', { class: 'level' }, name), ...songs.map(songCard)] : []));
+}
+
 function renderLibrary(): void {
   if (filter === DRILLS_FILTER) {
     renderShelf();
@@ -366,10 +392,10 @@ function renderLibrary(): void {
       ? `${plural(entries.length, 'morceau', 'morceaux')}, ${plural(mastered, 'maîtrisé')}`
       : filter === 'favorites' ? 'Touche le cœur d’un morceau pour le retrouver ici.' : 'Aucun morceau ici. Ouvre un morceau, puis touche Collections.',
     ...(entries.length
-      ? [h('button', { class: 'link', onclick: () => openStats(name, () => groupStats(entries.map(statItem), settings.threshold, everything)) }, 'Statistiques')]
+      ? [h('button', { class: 'link', onclick: () => openStats(name, () => groupStats(entries.map(statItem), settings.threshold, everything)) }, 'Statistiques'), orderChoice()]
       : []),
   );
-  const cards = entries.map(songCard);
+  const cards = ordered(entries);
   const plus = h('span', { class: 'art' }, '+');
   plus.setAttribute('aria-hidden', 'true');
   const add = h('button', { class: 'song add', onclick: () => addSong.open() }, plus, h('strong', {}, 'Ajouter un morceau'), h('small', {}, 'Musique, micro ou fichier MIDI'));

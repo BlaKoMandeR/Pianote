@@ -13,6 +13,9 @@ export const CATEGORIES: Record<string, Theme> = {
   Autres: 'autres',
 };
 
+/** Du plus facile au plus difficile. */
+export const LEVELS = ['Débutant', 'Facile', 'Intermédiaire', 'Avancé'];
+
 const W = 1600;
 const H = 1000;
 

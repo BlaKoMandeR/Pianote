@@ -1,4 +1,4 @@
-import { CATEGORIES } from './art';
+import { CATEGORIES, LEVELS } from './art';
 import { gather, plain, type Found } from './gather';
 import { parseMidi } from './midifile';
 import { prepareImage, type StoredSong } from './store';
@@ -20,7 +20,6 @@ interface Info {
   level?: string;
 }
 
-const LEVELS = ['Débutant', 'Facile', 'Intermédiaire', 'Avancé'];
 const COVER_SIDE = 1000;
 
 /** Rassemble les fichiers choisis, avec le contenu des .zip. */
@@ -115,6 +114,7 @@ async function addOne(
   const music = await print(found.file);
   const given = {
     key, music,
+    ...(info?.level && { level: info.level }),
     ...(found.cover && { cover: await print(found.cover) }),
     ...(found.background && { background: await print(found.background) }),
   };
@@ -142,7 +142,11 @@ async function addOne(
     next.title = title;
     next.artist = artist;
     next.category = info?.category ?? 'Autres';
-    if (info?.level) next.level = info.level;
+  }
+  // Un niveau choisi à la main reste, tant que le lot ne change pas le sien.
+  if (info?.level && (old?.given ? old.given.level !== info.level : !old?.level) && next.level !== info.level) {
+    next.level = info.level;
+    changed = true;
   }
   for (const kind of ['cover', 'background'] as const) {
     const image = found[kind];
@@ -158,7 +162,8 @@ async function addOne(
   }
   if (tools.cancelled()) return;
   next.given = { ...old?.given, ...given, music };
-  if (changed) {
+  // Les lots d'avant la 1.4 n'avaient pas noté leur niveau : on le retient, sans rien annoncer.
+  if (changed || (old?.given && info?.level && !old.given.level)) {
     await tools.save(next);
     if (old) known[known.indexOf(old)] = next;
     else known.push(next);

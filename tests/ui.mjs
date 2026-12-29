@@ -268,9 +268,9 @@ async function imports() {
 }
 
 /** Un petit morceau de quatre notes, une toutes les demi-secondes. */
-async function addSmallSong(page) {
+async function addSmallSong(page, rest = 0) {
   const events = [];
-  for (const n of [60, 64, 67, 72]) events.push(0, 0x90, n, 80, 96, 0x80, n, 0);
+  for (const n of [60, 64, 67, 72]) events.push(n === 60 ? 0 : rest, 0x90, n, 80, 96, 0x80, n, 0);
   events.push(0, 0xff, 0x2f, 0);
   const buffer = Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from('MTrk'), 0, 0, 0, events.length, ...events]);
   await page.locator('#add-song').setInputFiles({ name: 'Petit.mid', mimeType: 'audio/midi', buffer });
@@ -529,6 +529,18 @@ with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
     await page.locator('#add-close').click();
     assert.equal(await page.locator('.card').count(), 5);
     await shot('44-bibliotheque');
+    await page.locator('#order').selectOption('easy');
+    const listed = () => page.locator('#songs').locator('h2, .card strong').allTextContents();
+    const easy = await listed();
+    assert.deepEqual(easy, ['Débutant', 'Au clair de la lune', 'Hymne à la joie', 'Facile', 'Générique étoilé', 'Avancé', 'Niveau 1', 'Difficulté non précisée', 'Au piano']);
+    await shot('51-par-niveau');
+    await page.reload();
+    await page.locator('.card').first().waitFor();
+    assert.deepEqual(await listed(), easy);
+    await page.locator('#order').selectOption('hard');
+    assert.deepEqual((await listed()).slice(0, 3), ['Avancé', 'Niveau 1', 'Facile']);
+    await page.locator('#order').selectOption('title');
+    assert.equal(await page.locator('#songs h2').count(), 0);
     await page.locator('#shelf button', { hasText: 'Séries' }).click();
     assert.deepEqual(await page.locator('.song strong').allTextContents(), ['Générique étoilé']);
     assert.match(await page.locator('.art').first().getAttribute('style'), /blob:/);
@@ -798,8 +810,8 @@ async function unplugged() {
   const playing = async () => (await page.locator('#play').getAttribute('aria-label')) === 'Pause';
   const act = (name) => page.locator('#notice button', { hasText: name }).click();
   await check('piano débranché : pause, choix, décompte, reprise sans note manquée', async () => {
-    await addSmallSong(page);
-    // Coupure minutée dans la page : un ordinateur chargé ne la décale pas sur la note suivante.
+    // Notes espacées et coupure minutée dans la page : un ordinateur chargé ne la décale pas sur la note suivante.
+    await addSmallSong(page, 120);
     await page.evaluate(() => document.querySelector('#start-exam').addEventListener('click', () => setTimeout(() => window.sim.unplug(), 2700), { once: true }));
     await page.locator('#start-exam').click();
     await page.locator('#notice').waitFor();

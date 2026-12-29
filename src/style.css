@@ -190,6 +190,10 @@ dt { color: var(--soft); } dd { margin: 0; font-variant-numeric: tabular-nums; }
 .shelf button[aria-pressed='true'] { background: #fff; color: #111; }
 .shelf button.new { background: none; color: var(--gold); }
 .shelf-info { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; min-height: 44px; padding: 10px 32px 0; color: var(--soft); font-size: 16px; }
+.order { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.order select { height: 44px; padding: 0 18px; border-radius: 99px; background: rgb(255 255 255 / .08); color: #fff; font-weight: 500; appearance: none; -webkit-appearance: none; }
+.order option { color: #111; }
+.level { grid-column: 1 / -1; margin: 6px 0 -12px; font-size: 22px; font-weight: 700; }
 .card { position: relative; min-width: 0; }
 .card .song { width: 100%; }
 .heart svg { fill: none; }
