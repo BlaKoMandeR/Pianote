@@ -107,7 +107,7 @@ const minimap = new Minimap(canvas('minimap'), pressed, settings, (view) => {
   showZoom();
   setView(view);
 });
-const diagnostic = new Diagnostic(midi, pressed, () => STATUS[midi.state].long());
+const diagnostic = new Diagnostic(midi, pressed, () => STATUS[midi.state].long(), () => synth.report);
 let current: Entry | null = null;
 let hasPlayed = false;
 
@@ -936,6 +936,19 @@ function watchPiano(): void {
   } else hideNotice();
 }
 
+player.onSound = (works) => {
+  if (works) {
+    if (soundLost) hideNotice();
+  } else if (el('notice').hidden) notice('Le son de l’iPad est bloqué. Le morceau continue sans lui.', [['Remettre le son', () => synth.unlock()]]);
+  soundLost = !works;
+};
+let soundLost = false;
+// Chaque toucher relance un moteur de son endormi ou bloqué : l'iPad ne l'accepte qu'à ce moment-là.
+for (const type of ['touchend', 'click']) {
+  document.addEventListener(type, () => {
+    if (synth.context && (synth.stuck || synth.context.state !== 'running')) synth.unlock();
+  }, { capture: true });
+}
 player.onEnd = finishGame;
 function finishGame(): void {
   if (!game || !current || game.mode === 'listen' || game.finished) return;

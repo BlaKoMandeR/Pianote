@@ -72,6 +72,7 @@ export class Synth {
 
   /** À appeler lors d'un toucher : l'iPad interdit le son avant. */
   unlock(): AudioContext {
+    if (this.stuck || this.ctx?.state === 'closed') this.close();
     if (!this.ctx) {
       // Sur iPad, joue le son même si le mode silencieux est actif.
       const session = (navigator as { audioSession?: { type: string } }).audioSession;
@@ -81,8 +82,23 @@ export class Synth {
       this.out.gain.value = this.level;
       this.out.connect(this.ctx.createDynamicsCompressor()).connect(this.ctx.destination);
     }
-    if (this.ctx.state !== 'running') void this.ctx.resume();
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
     return this.ctx;
+  }
+
+  /** Le moteur ne répond plus : il sera refait au prochain toucher, car l'iPad l'exige. */
+  stuck = false;
+
+  private close(): void {
+    this.stuck = false;
+    this.voices.clear();
+    void this.ctx?.close().catch(() => {});
+    this.ctx = this.out = null;
+  }
+
+  /** État du son, pour le diagnostic. */
+  get report(): string {
+    return this.ctx ? `${this.ctx.state}, ${this.ctx.currentTime.toFixed(1)} s, ${this.ctx.sampleRate} Hz${this.stuck ? ', bloqué' : ''}` : 'pas encore démarré';
   }
 
   get context(): AudioContext | null {

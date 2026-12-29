@@ -22,6 +22,7 @@ export class Diagnostic {
     private readonly midi: MidiInput,
     private readonly pressed: PressedKeys,
     private readonly stateText: () => string,
+    private readonly soundText: () => string,
   ) {
     byId('diag-clear').onclick = () => {
       this.log = [];
@@ -56,6 +57,7 @@ export class Diagnostic {
 
   private render(): void {
     byId('diag-state').textContent = this.stateText();
+    byId('diag-sound').textContent = this.soundText();
     const { ctx, w, h } = fit(byId('diag-keys') as HTMLCanvasElement);
     ctx.clearRect(0, 0, w, h);
     drawKeyboard(ctx, { view: FULL_VIEW, letters: false, tint: (n) => (this.pressed.has(n) ? TINTS.played : null), x: 0, y: 0, w, h });

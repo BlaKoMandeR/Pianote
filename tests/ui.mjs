@@ -864,6 +864,39 @@ async function sizes() {
   await check('aucune erreur avec ces écrans', async () => assert.deepEqual(errors, []));
 }
 
+async function frozenSound() {
+  const { page, errors, shot } = await open();
+  await check('son figé comme sur l’iPad : le morceau avance quand même, puis le son revient', async () => {
+    // Le moteur se dit « en marche », mais son horloge ne bouge pas.
+    await page.evaluate(() => {
+      const real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+      window.made = 0;
+      window.frozen = true;
+      const Native = window.AudioContext;
+      window.AudioContext = class extends Native {
+        constructor(o) { super(o); this.n = ++window.made; }
+        get currentTime() { return this.n === 1 || window.frozen ? 0 : real.call(this); }
+      };
+    });
+    await page.locator('[data-song="hymne-a-la-joie"]').click();
+    await page.locator('#start-listen').click();
+    await page.locator('#notice', { hasText: 'son' }).waitFor();
+    await page.waitForTimeout(5800);
+    assert.match(await page.locator('#measure').textContent(), /Mesure [2-9]/);
+    await shot('47-son-bloque');
+    await page.evaluate(() => { window.frozen = false; });
+    await page.locator('#notice-actions button').click();
+    await page.waitForTimeout(700);
+    assert.equal(await page.evaluate(() => window.made), 2);
+    assert.equal(await page.locator('#notice').isVisible(), false);
+    const m = Number((await page.locator('#measure').textContent()).split(' ')[1]);
+    await page.waitForTimeout(2500);
+    const after = Number((await page.locator('#measure').textContent()).split(' ')[1]);
+    assert.ok(after > m && after <= m + 2, `${m} puis ${after}`);
+  });
+  await check('aucune erreur avec le son figé', async () => assert.deepEqual(errors, []));
+}
+
 async function noMidi() {
   const safari = await browser.newContext({ viewport: { width: 1194, height: 790 } });
   await safari.addInitScript(() => { Navigator.prototype.requestMIDIAccess = undefined; });
@@ -875,7 +908,7 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, sizes, noMidi };
+  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, sizes, frozenSound, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
   const results = await Promise.allSettled(chosen.map((name) => groups[name]()));
   const failed = results.filter((r) => r.status === 'rejected');
