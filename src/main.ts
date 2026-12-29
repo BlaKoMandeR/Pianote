@@ -382,6 +382,10 @@ const addSong = new AddSong(async (file) => {
   filter = 'all';
   renderLibrary();
   openSheet(id);
+}, async () => {
+  await library.load();
+  filter = 'all';
+  renderLibrary();
 }, synth);
 
 /** L'écran des statistiques revient là d'où il a été ouvert. */

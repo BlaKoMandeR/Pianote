@@ -153,8 +153,9 @@
     </dialog>
 
     <dialog id="add">
-      <div class="head"><h2>Ajouter un morceau</h2><button class="link" data-close>Annuler</button></div>
+      <div class="head"><h2>Ajouter un morceau</h2><button id="add-close" class="link" data-close>Annuler</button></div>
       <div id="add-choose">
+        <label class="row choice"><span>Ajouter plusieurs morceaux<small>Un fichier .zip, ou plusieurs musiques avec leurs images.</small></span><input id="add-batch" type="file" multiple accept=".zip,application/zip,.mid,.midi,audio/*,.mp3,.m4a,.wav,.aac,.flac,image/*,.json,application/json" /></label>
         <label class="row choice"><span>Choisir un enregistrement<small>MP3, M4A ou WAV. Pianote trouve les notes.</small></span><input id="add-audio" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.flac" /></label>
         <button id="add-mic" class="row choice"><span>Enregistrer avec le micro<small>Fais passer la musique près de l'iPad.</small></span></button>
         <label class="row choice"><span>Choisir un fichier MIDI<small>Le plus fidèle, si tu en as un.</small></span><input id="add-song" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" /></label>
@@ -166,9 +167,10 @@
         <button id="mic-stop" class="primary">Terminer et convertir</button>
       </div>
       <div id="add-convert" class="center" hidden>
+        <p id="add-now" class="now"></p>
         <p id="add-percent" class="big-time"></p>
         <div id="add-bar" class="meter"><i></i></div>
-        <p class="info">Pianote cherche les notes. Laisse l'application ouverte.</p>
+        <p class="info">Laisse l'application ouverte.</p>
       </div>
       <form id="add-done" hidden>
         <p id="add-count" class="info"></p>
@@ -177,6 +179,7 @@
         <button id="add-preview" type="button" class="link">Écouter le début</button>
         <div class="name-form"><label for="add-title">Titre</label><div><input id="add-title" type="text" maxlength="80" autocomplete="off" /><button id="add-create" class="primary">Créer le morceau</button></div></div>
       </form>
+      <div id="add-report" hidden></div>
       <p id="add-message" class="message" role="alert" hidden></p>
     </dialog>
 
@@ -217,7 +220,7 @@
       <label class="row"><span>Reprendre une sauvegarde</span><input id="load-backup" type="file" accept=".json,application/json" /></label>
       <p id="backup-message" class="info" role="status" hidden></p>
       <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
-      <p class="version">Version 1.1</p>
+      <p class="version">Version 1.2</p>
     </dialog>
 
     <dialog id="diagnostic">

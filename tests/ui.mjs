@@ -488,6 +488,67 @@ async function microphone() {
   await check('aucune erreur avec le micro', async () => assert.deepEqual(errors, []));
 }
 
+async function batch() {
+  const { execFileSync } = await import('node:child_process');
+  const { page, errors, shot } = await open();
+  await page.screenshot({ path: `${SHOTS}/lot.png` });
+  const zip = (name, sound) => {
+    // Un vrai .zip compressé, fait par un autre outil que Pianote.
+    execFileSync('python3', ['-c', `
+import zipfile, json, sys
+def midi(*notes):
+    e = b''.join(bytes([0, 0x90, n, 80, 96, 0x80, n, 0]) for n in notes) + bytes([0, 255, 47, 0])
+    return b'MThd' + bytes([0,0,0,6,0,0,0,1,0,96]) + b'MTrk' + len(e).to_bytes(4, 'big') + e
+image = open('${SHOTS}/lot.png', 'rb').read()
+with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('Générique étoilé.mid', midi(60, 64, 67))
+    z.writestr('Générique étoilé.jpg', image)
+    z.writestr('Générique étoilé fond.jpg', image)
+    z.writestr('Niveau 1.mid', midi(62, 65))
+    z.writestr('Abîmé.mid', b'rien')
+    if ${sound ? 'True' : 'False'}: z.write('${SHOTS}/micro.wav', 'Au piano.wav')
+    z.writestr('morceaux.json', json.dumps([
+      dict(fichier='Générique étoilé.mid', titre='Générique étoilé', artiste='Une série', categorie='Séries', difficulte='Facile'),
+      dict(fichier='Niveau 1.mid', titre='Niveau 1', artiste='Un jeu', categorie='Jeux vidéo', difficulte='Avancé')], ensure_ascii=False))
+`]);
+    return `${SHOTS}/${name}`;
+  };
+  await check('lot : un .zip ajoute les morceaux, images et catégories, sans doublon', async () => {
+    await page.locator('#open-add').click();
+    await shot('41-ajouter');
+    await page.locator('#add-batch').setInputFiles(zip('lot1.zip', true));
+    await page.locator('#add-now', { hasText: 'Au piano' }).waitFor();
+    await shot('42-lot');
+    await page.locator('#add-report').waitFor({ timeout: 60000 });
+    assert.match(await page.locator('#add-report').innerText(), /3 morceaux ajoutés[^]*1 point à vérifier/);
+    await shot('43-lot-fini');
+    await page.locator('#add-close').click();
+    assert.equal(await page.locator('.card').count(), 5);
+    await shot('44-bibliotheque');
+    await page.locator('#shelf button', { hasText: 'Séries' }).click();
+    assert.deepEqual(await page.locator('.song strong').allTextContents(), ['Générique étoilé']);
+    assert.match(await page.locator('.art').first().getAttribute('style'), /blob:/);
+    await page.locator('#shelf button', { hasText: 'Tous' }).click();
+    await page.locator('#open-add').click();
+    await page.locator('#add-batch').setInputFiles([zip('lot2.zip', false)]);
+    await page.locator('#add-report').waitFor();
+    assert.match(await page.locator('#add-report').innerText(), /2 morceaux déjà là/);
+    await page.locator('#add-close').click();
+    assert.equal(await page.locator('.card').count(), 5);
+  });
+  await check('lot : plusieurs fichiers choisis sans .zip', async () => {
+    const midi = Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from('MTrk'), 0, 0, 0, 12, 0, 0x90, 60, 80, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0]);
+    await page.locator('#open-add').click();
+    await page.locator('#add-batch').setInputFiles([{ name: 'Un.mid', mimeType: 'audio/midi', buffer: midi }, { name: 'Deux.mid', mimeType: 'audio/midi', buffer: midi }]);
+    await page.locator('#add-report').waitFor();
+    await page.locator('#add-close').click();
+    assert.equal(await page.locator('.song', { hasText: 'Deux' }).count(), 1);
+    // Le même contenu sous deux noms est la même musique : elle n'est ajoutée qu'une fois.
+    assert.equal(await page.locator('.card').count(), 6);
+  });
+  await check('aucune erreur avec les lots', async () => assert.deepEqual(errors, []));
+}
+
 /** Ajoute des Examens déjà terminés, comme s'ils avaient été joués. */
 const seed = (page, list) => page.evaluate((all) => new Promise((done) => {
   const r = indexedDB.open('pianote');
@@ -773,7 +834,7 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, recordings, microphone, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, noMidi };
+  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
   const results = await Promise.allSettled(chosen.map((name) => groups[name]()));
   const failed = results.filter((r) => r.status === 'rejected');

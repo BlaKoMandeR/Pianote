@@ -1,14 +1,21 @@
+import { addAll, open, type Report } from './batch';
+import { BUILTIN } from './builtin';
+import { allSongs, saveSong } from './store';
 import { notesFrom, writeMidi, type Activity, type Amount, type Heard } from './heard';
+import { Preview } from './preview';
 import type { Synth } from './synth';
 import { button, el, h, input, plural } from './ui';
 
-type Step = 'choose' | 'record' | 'convert' | 'done';
+type Step = 'choose' | 'record' | 'convert' | 'done' | 'report';
 const AMOUNTS: [Amount, string][] = [['less', 'Moins'], ['normal', 'Normal'], ['more', 'Plus']];
-const PREVIEW_SECONDS = 20;
 const MAX_RECORD_SECONDS = 12 * 60;
 
 const errorText = (e: unknown, otherwise: string) => (e instanceof Error && e.message ? e.message : otherwise);
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+const transcriber = () => import('./transcribe').catch(() => {
+  throw new Error('La première conversion a besoin d’Internet. Connecte l’iPad, puis réessaie.');
+});
 
 /** Fenêtre d'ajout : un fichier MIDI, un enregistrement audio, ou une prise au micro. */
 export class AddSong {
@@ -20,15 +27,24 @@ export class AddSong {
   private amount: Amount = 'normal';
   private recorder: MediaRecorder | null = null;
   private timer = 0;
+  private readonly preview: Preview;
   private wake: WakeLockSentinel | null = null;
 
   constructor(
     private readonly save: (file: File) => Promise<void>,
-    private readonly synth: Synth,
+    private readonly reload: () => Promise<void>,
+    synth: Synth,
   ) {
+    this.preview = new Preview(synth);
     input('add-song').onchange = () => {
       const file = this.take('add-song');
-      if (file) void this.finish(file);
+      if (file) void this.finish(() => this.save(file));
+    };
+    input('add-batch').onchange = () => {
+      const files = [...(input('add-batch').files ?? [])];
+      input('add-batch').value = '';
+      this.say();
+      if (files.length) void this.batch(files);
     };
     input('add-audio').onchange = () => {
       const file = this.take('add-audio');
@@ -38,7 +54,7 @@ export class AddSong {
     };
     button('add-mic').onclick = () => void this.record();
     button('mic-stop').onclick = () => this.recorder?.stop();
-    button('add-preview').onclick = () => this.preview();
+    button('add-preview').onclick = () => this.preview.toggle(button('add-preview'), this.notes);
     this.dialog.addEventListener('close', () => this.cancel());
     // Un appui sur Échap ne doit pas perdre une longue conversion.
     this.dialog.addEventListener('cancel', (e) => {
@@ -57,7 +73,7 @@ export class AddSong {
     el('add-done').addEventListener('submit', (e) => {
       e.preventDefault();
       const title = input('add-title').value.trim() || 'Sans titre';
-      void this.finish(new File([writeMidi(this.notes)], `${title}.mid`, { type: 'audio/midi' }));
+      void this.finish(() => this.save(new File([writeMidi(this.notes)], `${title}.mid`, { type: 'audio/midi' })));
     });
   }
 
@@ -73,7 +89,8 @@ export class AddSong {
 
   private go(step: Step): void {
     this.step = step;
-    for (const s of ['choose', 'record', 'convert', 'done']) el(`add-${s}`).hidden = s !== step;
+    button('add-close').textContent = step === 'report' ? 'Terminé' : 'Annuler';
+    for (const s of ['choose', 'record', 'convert', 'done', 'report']) el(`add-${s}`).hidden = s !== step;
   }
 
   private say(text = ''): void {
@@ -88,9 +105,9 @@ export class AddSong {
     return file;
   }
 
-  private async finish(file: File): Promise<void> {
+  private async finish(action: () => Promise<void>): Promise<void> {
     try {
-      await this.save(file);
+      await action();
       this.dialog.close();
     } catch (e) {
       this.say(errorText(e, 'Ce morceau n’a pas pu être ajouté.'));
@@ -102,7 +119,7 @@ export class AddSong {
     this.heard = null;
     this.notes = [];
     if (this.recorder?.state === 'recording') this.recorder.stop();
-    this.quiet();
+    this.preview.stop();
     this.sleep();
   }
 
@@ -169,12 +186,11 @@ export class AddSong {
   private async convert(source: Blob): Promise<void> {
     const turn = this.turn;
     this.go('convert');
+    el('add-now').textContent = 'Pianote cherche les notes';
     this.progress(0);
     void this.stayAwake();
     try {
-      const { readAudio, listen, Cancelled } = await import('./transcribe').catch(() => {
-        throw new Error('La première conversion a besoin d’Internet. Connecte l’iPad, puis réessaie.');
-      });
+      const { readAudio, listen, Cancelled } = await transcriber();
       try {
         const audio = await readAudio(source);
         const heard = await listen(audio, (part) => turn === this.turn && this.progress(part), () => turn !== this.turn);
@@ -197,6 +213,62 @@ export class AddSong {
     }
   }
 
+  /** Ajoute un .zip ou plusieurs fichiers, l'un après l'autre. */
+  private async batch(files: File[]): Promise<void> {
+    const turn = this.turn;
+    const cancelled = () => turn !== this.turn;
+    this.go('convert');
+    el('add-now').textContent = 'Lecture des fichiers';
+    this.progress(0);
+    void this.stayAwake();
+    let done = 0;
+    let count = 1;
+    try {
+      const report = await addAll(await open(files), { stored: await allSongs(), builtin: BUILTIN }, {
+        save: saveSong,
+        cancelled,
+        progress: (index, all, title) => {
+          if (cancelled()) return;
+          [done, count] = [index, all];
+          el('add-now').textContent = `Morceau ${index + 1} sur ${all} : ${title}`;
+          this.progress(index / all);
+        },
+        convert: async (audio) => {
+          const { readAudio, listen } = await transcriber();
+          const heard = await listen(await readAudio(audio), (part) => !cancelled() && this.progress((done + part) / count), cancelled);
+          const notes = notesFrom(heard, 'normal');
+          if (notes.length < 4) throw new Error('presque aucune note entendue. Essaie un enregistrement avec du piano seul.');
+          return writeMidi(notes);
+        },
+      });
+      // Même après une annulation, les morceaux déjà ajoutés doivent apparaître.
+      await this.reload();
+      if (!cancelled()) this.showReport(report);
+    } catch (e) {
+      if (cancelled()) return;
+      this.go('choose');
+      this.say(errorText(e, 'Ces fichiers n’ont pas pu être ajoutés.'));
+    } finally {
+      if (!cancelled()) this.sleep();
+    }
+  }
+
+  private showReport({ added, updated, same, problems }: Report): void {
+    this.go('report');
+    const part = (list: string[], one: string, many: string, open = true) => {
+      if (!list.length) return null;
+      const box = h('details', {}, h('summary', {}, plural(list.length, one, many)), h('ul', {}, ...list.map((t) => h('li', {}, t))));
+      box.open = open && list.length <= 12;
+      return box;
+    };
+    el('add-report').replaceChildren(...[
+      part(added, 'morceau ajouté', 'morceaux ajoutés'),
+      part(updated, 'morceau mis à jour', 'morceaux mis à jour'),
+      part(same, 'morceau déjà là, inchangé', 'morceaux déjà là, inchangés', false),
+      part(problems, 'point à vérifier', 'points à vérifier'),
+    ].filter((x) => x !== null));
+  }
+
   private progress(part: number): void {
     const percent = Math.floor(part * 100);
     el('add-percent').textContent = `${percent}\u00a0%`;
@@ -204,33 +276,10 @@ export class AddSong {
   }
 
   private showNotes(): void {
-    this.quiet();
+    this.preview.stop();
     this.notes = this.heard ? notesFrom(this.heard, this.amount) : [];
     el('add-count').textContent = `${plural(this.notes.length, 'note trouvée', 'notes trouvées')}, tempo et mains estimés.`;
     button('add-create').disabled = button('add-preview').disabled = this.notes.length === 0;
     el('add-amount').querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.value === this.amount)));
-  }
-
-  private stopPreview = 0;
-
-  /** Fait entendre le début avec le son de Pianote, pour choisir le bon nombre de notes. */
-  private preview(): void {
-    if (this.stopPreview) return this.quiet();
-    const first = this.notes[0]!.start;
-    const part = this.notes.filter((n) => n.start < first + PREVIEW_SECONDS);
-    const ctx = this.synth.unlock();
-    this.synth.prepare(part.map((n) => n.note));
-    const at = ctx.currentTime + 0.2;
-    for (const n of part) this.synth.play(n.note, 45 + 65 * Math.min(1, n.strength), at + n.start - first, n.end - n.start);
-    button('add-preview').textContent = 'Arrêter';
-    this.stopPreview = window.setTimeout(() => this.quiet(), (PREVIEW_SECONDS + 1) * 1000);
-  }
-
-  private quiet(): void {
-    if (!this.stopPreview) return;
-    window.clearTimeout(this.stopPreview);
-    this.stopPreview = 0;
-    this.synth.stopAll();
-    button('add-preview').textContent = 'Écouter le début';
   }
 }

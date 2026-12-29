@@ -234,3 +234,8 @@ label.row { cursor: pointer; } label.row input { position: absolute; opacity: 0;
 .center .primary { height: 52px; padding: 0 28px; margin: 14px auto 6px; }
 .big-time { font-size: 52px; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 18px 0 10px; }
 #add h3 { margin: 14px 0 8px; }
+.now { margin-top: 14px; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+#add-report { max-height: 60vh; overflow-y: auto; }
+#add-report details { border-bottom: 1px solid var(--line); }
+#add-report summary { min-height: 54px; display: flex; align-items: center; font-size: 18px; font-weight: 600; cursor: pointer; }
+#add-report ul { list-style: none; padding: 0 0 14px; display: grid; gap: 7px; font-size: 16px; line-height: 1.4; color: var(--soft); }

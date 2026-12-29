@@ -8,6 +8,8 @@ export interface StoredSong {
   category?: string;
   level?: string;
   swapped?: boolean;
+  /** Empreintes des fichiers reçus en lot, pour reconnaître ce qui a changé au lot suivant. */
+  given?: { key: string; music: string; cover?: string; background?: string };
   cover?: Blob;
   background?: Blob;
 }
@@ -105,13 +107,13 @@ export const saveAttempt = (attempt: Attempt) => run(ATTEMPTS, 'readwrite', (s) 
 const MAX_SIDE = 2000;
 
 /** Réduit une photo avant de la garder, pour ménager la place et la fluidité. */
-export async function prepareImage(file: Blob): Promise<Blob> {
+export async function prepareImage(file: Blob, side = MAX_SIDE): Promise<Blob> {
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    const scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, side / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(image.naturalWidth * scale);
     canvas.height = Math.round(image.naturalHeight * scale);
