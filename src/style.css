@@ -33,8 +33,8 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 
 /* Bibliothèque */
 #library { overflow-y: auto; }
-#library h1 { display: flex; align-items: center; gap: 14px; flex: 1; font-size: 38px; font-weight: 700; letter-spacing: -.025em; padding-left: 12px; }
-.songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 32px 28px; padding: 32px; }
+#library h1, #stats h1 { display: flex; align-items: center; gap: 14px; flex: 1; font-size: 38px; font-weight: 700; letter-spacing: -.025em; padding-left: 12px; }
+.songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 32px 28px; padding: 18px 32px 40px; }
 .song { display: block; text-align: left; white-space: normal; border-radius: 22px; }
 .art { display: block; aspect-ratio: 4 / 3; border-radius: 22px; background-size: cover; background-position: center; }
 .song strong { display: block; margin-top: 12px; font-size: 19px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -68,7 +68,7 @@ h3 { font-size: 15px; font-weight: 500; color: var(--soft); margin: 18px 0 8px; 
 .seg button.valid::after { content: ''; display: block; width: 6px; height: 6px; margin: 1px auto -7px; border-radius: 50%; background: var(--green); }
 .seg button.valid[aria-checked='true']::after { background: #12935f; }
 .hands-note { margin-top: 10px; font-size: 15px; color: var(--soft); }
-.fields { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-top: 14px; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
 .fields label { font-size: 14px; color: var(--soft); min-width: 0; }
 .fields input, .fields select { display: block; width: 100%; height: 44px; margin-top: 4px; padding: 0 12px; font: inherit; font-size: 16px; color: var(--text); background: rgb(40 42 50 / .7); border: 1px solid var(--line); border-radius: 12px; -webkit-user-select: text; user-select: text; }
 
@@ -125,10 +125,10 @@ dialog h2 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
 .profile > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; height: 68px; font-size: 19px; font-weight: 600; text-align: left; }
 .profile .avatar { width: 42px; height: 42px; font-size: 20px; }
 .profile small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
-#profile-form { margin-top: 20px; font-size: 15px; color: var(--soft); }
-#profile-form div { display: flex; gap: 10px; margin-top: 6px; }
-#profile-form input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; font: inherit; font-size: 17px; color: var(--text); background: rgb(255 255 255 / .08); border: 1px solid var(--line); border-radius: 14px; -webkit-user-select: text; user-select: text; }
-#profile-form .primary { height: 48px; font-size: 16px; padding: 0 22px; }
+.name-form { margin-top: 20px; font-size: 15px; color: var(--soft); }
+.name-form div { display: flex; gap: 10px; margin-top: 6px; }
+.name-form input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; font: inherit; font-size: 17px; color: var(--text); background: rgb(255 255 255 / .08); border: 1px solid var(--line); border-radius: 14px; -webkit-user-select: text; user-select: text; }
+.name-form .primary { height: 48px; font-size: 16px; padding: 0 22px; }
 #loop { width: min(620px, 94vw); }
 .loop-range { font-size: 20px; font-weight: 600; margin: 14px 0 6px; font-variant-numeric: tabular-nums; }
 .range { position: relative; height: 56px; }
@@ -166,3 +166,64 @@ dt { color: var(--soft); } dd { margin: 0; font-variant-numeric: tabular-nums; }
 @media (max-width: 960px) { .sheet-body { gap: 32px; padding: 12px 24px 24px; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .logo { width: 54px; height: 54px; stroke: none; flex: none; }
+
+.space { flex: 1; }
+.shelf { display: flex; gap: 10px; overflow-x: auto; padding: 22px 32px 0; scrollbar-width: none; }
+.shelf::-webkit-scrollbar { display: none; }
+.shelf button { flex: none; height: 44px; padding: 0 18px; border-radius: 99px; background: rgb(255 255 255 / .08); font-weight: 500; }
+.shelf button[aria-pressed='true'] { background: #fff; color: #111; }
+.shelf button.new { background: none; color: var(--gold); }
+.shelf-info { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; min-height: 44px; padding: 10px 32px 0; color: var(--soft); font-size: 16px; }
+.card { position: relative; min-width: 0; }
+.card .song { width: 100%; }
+.heart svg { fill: none; }
+.heart[aria-pressed='true'] { color: #ff8f87; }
+.heart[aria-pressed='true'] svg { fill: currentColor; }
+.card > .heart { position: absolute; right: 10px; top: 10px; }
+.card .medals-row { display: flex; gap: 5px; margin-top: 9px; }
+.medal svg { width: 26px; height: 26px; display: block; stroke: none; }
+.medal.bronze circle { fill: #c07c4c; } .medal.bronze path { fill: #3b1f0c; }
+.medal.argent circle { fill: #c6ccd8; } .medal.argent path { fill: #3a4150; }
+.medal.or circle { fill: #ffc247; } .medal.or path { fill: #573c00; }
+.medal.platine circle { fill: #d9f5ff; } .medal.platine path { fill: #1a7d8f; }
+.medal.missing circle { fill: rgb(255 255 255 / .1); } .medal.missing path { fill: rgb(255 255 255 / .28); }
+.sheet-trophies { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 4px; }
+.sheet-trophies .medal svg { width: 34px; height: 34px; }
+.won-trophies { display: flex; flex-wrap: wrap; gap: 14px; }
+.won-trophies div { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 10px 20px 10px 12px; border-radius: 99px; background: rgb(255 255 255 / .1); font-size: 18px; font-weight: 650; animation: arrive .5s cubic-bezier(.2, 1.5, .5, 1); }
+.won-trophies .medal svg { width: 44px; height: 44px; }
+@keyframes arrive { from { transform: scale(.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .won-trophies div { animation: none; } }
+.drills { padding: 8px 32px 40px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 8px 40px; align-items: start; }
+.songs:has(.drill) { display: block; padding: 0; }
+.drill { display: flex; justify-content: space-between; align-items: center; gap: 16px; width: 100%; min-height: 66px; padding: 8px 0; text-align: left; white-space: normal; border-bottom: 1px solid var(--line); font-size: 18px; font-weight: 600; }
+.drill small { display: block; font-size: 15px; font-weight: 400; color: var(--soft); margin-top: 2px; }
+.drill b { font-variant-numeric: tabular-nums; }
+.drills h3 { font-size: 20px; font-weight: 600; color: var(--text); margin: 20px 0 4px; }
+.pick { display: flex; align-items: center; justify-content: space-between; min-height: 56px; border-bottom: 1px solid var(--line); font-size: 18px; }
+#collections { width: min(500px, 92vw); }
+label.row { cursor: pointer; } label.row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#stats { overflow-y: auto; }
+#stats h1 { font-size: 32px; padding-left: 4px; }
+.stats-body { max-width: 1080px; margin: 0 auto; padding: 24px 32px 48px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.tile { padding: 16px 18px; border-radius: 20px; background: var(--panel); font-size: 15px; color: var(--soft); }
+.tile small { font-size: 15px; } .tile b { display: block; margin: 4px 0 6px; font-size: 27px; font-weight: 650; letter-spacing: -.02em; color: var(--text); }
+.tile .meter { margin-bottom: 8px; }
+.meter { display: block; height: 6px; border-radius: 3px; background: rgb(255 255 255 / .12); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--gold); }
+.block { margin-top: 34px; } .block > h3 { font-size: 20px; font-weight: 600; color: var(--text); margin: 0 0 12px; }
+.trophies { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 18px 32px; }
+.trophies > div { display: flex; gap: 16px; } .trophies .medal svg { width: 52px; height: 52px; }
+.trophies b { font-size: 18px; } .trophies small { display: block; margin-top: 3px; font-size: 15px; line-height: 1.4; color: var(--soft); } .trophies .won { color: var(--green); }
+.medals { display: flex; gap: 40px; } .medals div { display: grid; justify-items: center; gap: 4px; } .medals .medal svg { width: 52px; height: 52px; } .medals b { font-size: 22px; } .medals small { font-size: 15px; color: var(--soft); }
+.grid { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.grid caption { caption-side: bottom; text-align: left; padding-top: 10px; color: var(--soft); font-size: 14px; }
+.grid th { font-weight: 500; color: var(--soft); text-align: center; padding: 8px 4px; white-space: nowrap; } .grid th:first-child { text-align: left; }
+.grid td { position: relative; height: 46px; text-align: center; border: 2px solid var(--ground); border-radius: 10px; background: var(--panel); font-weight: 600; }
+.grid td.valid::after { content: ''; position: absolute; left: 50%; bottom: 5px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--green); }
+.history > div { display: grid; grid-template-columns: minmax(0, 1fr) 30% 60px; align-items: center; gap: 20px; min-height: 58px; border-bottom: 1px solid var(--line); font-size: 17px; }
+.history small { display: block; font-size: 14px; color: var(--soft); margin-top: 2px; } .history b { text-align: right; font-variant-numeric: tabular-nums; }
+.rules { margin-top: 30px; color: var(--soft); font-size: 14px; line-height: 1.5; max-width: 60em; }
+.sheet-left[hidden] { display: none; }
+.sheet-body:has(.sheet-left[hidden]) { grid-template-columns: minmax(0, 560px); justify-content: center; }

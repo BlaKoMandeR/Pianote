@@ -6,6 +6,7 @@ export interface StoredSong {
   title?: string;
   artist?: string;
   category?: string;
+  level?: string;
   swapped?: boolean;
   cover?: Blob;
   background?: Blob;
@@ -15,6 +16,19 @@ const NAME = 'pianote';
 const SONGS = 'morceaux';
 const ATTEMPTS = 'essais';
 const LOOPS = 'boucles';
+const TROPHIES = 'trophees';
+
+/** Trophée gagné. Il reste acquis, même si les règles changent un jour. */
+export interface TrophyWon {
+  /** Profil, morceau et trophée. */
+  key: string;
+  profile: string;
+  song: string;
+  trophy: 'bronze' | 'argent' | 'or' | 'platine';
+  date: string;
+}
+
+export const trophyKey = (profile: string, song: string, trophy: string) => `${profile}|${song}|${trophy}`;
 
 /** Travail d'un passage, gardé à part des résultats du morceau. */
 export interface LoopRun {
@@ -51,10 +65,11 @@ export interface Attempt {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(NAME, 3);
+    const request = indexedDB.open(NAME, 4);
     request.onupgradeneeded = () => {
       const has = request.result.objectStoreNames;
       if (!has.contains(SONGS)) request.result.createObjectStore(SONGS, { keyPath: 'id' });
+      if (!has.contains(TROPHIES)) request.result.createObjectStore(TROPHIES, { keyPath: 'key' });
       if (!has.contains(LOOPS)) request.result.createObjectStore(LOOPS, { autoIncrement: true });
       if (!has.contains(ATTEMPTS)) request.result.createObjectStore(ATTEMPTS, { autoIncrement: true });
     };
@@ -82,6 +97,8 @@ export const saveSong = (song: StoredSong) => run(SONGS, 'readwrite', (s) => s.p
 export const deleteSong = (id: string) => run(SONGS, 'readwrite', (s) => s.delete(id));
 export const allAttempts = () => run<Attempt[]>(ATTEMPTS, 'readonly', (s) => s.getAll());
 export const allLoops = () => run<LoopRun[]>(LOOPS, 'readonly', (s) => s.getAll());
+export const allTrophies = () => run<TrophyWon[]>(TROPHIES, 'readonly', (s) => s.getAll());
+export const saveTrophy = (won: TrophyWon) => run(TROPHIES, 'readwrite', (s) => s.put(won));
 export const saveLoop = (loop: LoopRun) => run(LOOPS, 'readwrite', (s) => s.add(loop));
 export const saveAttempt = (attempt: Attempt) => run(ATTEMPTS, 'readwrite', (s) => s.add(attempt));
 

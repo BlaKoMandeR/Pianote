@@ -4,7 +4,7 @@ export interface Profile {
   name: string;
 }
 
-const KEY = 'pianote.profils';
+export const KEY = 'pianote.profils';
 /** Premier profil : il garde les scores et réglages faits avant l'arrivée des profils. */
 export const FIRST = '1';
 const COLORS = ['#ffc247', '#a583f5', '#3ddc97', '#4a9dff', '#ff8f87', '#f59a3b'];

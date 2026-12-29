@@ -1,5 +1,6 @@
 import './style.css';
 import { CATEGORIES } from './art';
+import { makeBackup, restoreBackup } from './backup';
 import { fit } from './canvas';
 import { Diagnostic } from './diagnostic';
 import { PressedKeys } from './keys-state';
@@ -9,27 +10,28 @@ import { MidiInput, type MidiState, type Received } from './midi';
 import { Minimap } from './minimap';
 import { frenchOf, isOnKeyboard, keyOf, letterOf, octaveOf } from './notes';
 import { LEAD_IN, Player } from './player';
+import { SPEEDS, TROPHIES, trophiesFor, validated, type Hands as HandChoice, type Trophy } from './progress';
 import { FIRST, Profiles, type Profile } from './profiles';
 import { loadSettings, saveSettings } from './settings';
 import { excerpt, measureAt, type Hand, type SongNote } from './song';
+import { Shelf } from './shelf';
 import { Stage } from './stage';
-import { allAttempts, allLoops, saveAttempt, saveLoop, type Attempt, type LoopRun } from './store';
+import { drillStats, groupStats, medal, songStats, type StatItem } from './stats-view';
+import {
+  allAttempts, allLoops, allTrophies, saveAttempt, saveLoop, saveTrophy, trophyKey, type Attempt, type LoopRun, type TrophyWon,
+} from './store';
 import { Synth } from './synth';
+import { button, el, h, input, plural } from './ui';
 import { FULL_VIEW, isFull, MIN_SIZE, viewFor, zoom, type View } from './view';
 
 const PIANO = 'piano';
 const TOUCH_VELOCITY = 80;
-const SPEEDS = [25, 50, 75, 100, 125, 150, 175, 200];
 const ZOOM_VISIBLE_MS = 3000;
 
-const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const button = (id: string) => el<HTMLButtonElement>(id);
-const input = (id: string) => el<HTMLInputElement>(id);
 const canvas = (id: string) => el<HTMLCanvasElement>(id);
 const each = (selector: string, action: (e: HTMLElement) => void) =>
   document.querySelectorAll<HTMLElement>(selector).forEach(action);
 
-type HandChoice = 'L' | 'R' | 'both';
 type Mode = 'listen' | 'exercise' | 'exam';
 type Source = 'piano' | 'touch';
 const HANDS: Record<HandChoice, string> = { L: 'main gauche', R: 'main droite', both: 'deux mains' };
@@ -73,8 +75,10 @@ let loops: LoopRun[] = [];
 let game: Game | null = null;
 let attempts: Attempt[] = [];
 let attemptsLoaded = false;
+let won: TrophyWon[] = [];
 
 const profiles = new Profiles();
+const shelf = new Shelf(profiles.current.id);
 const settings = loadSettings(profiles.current.id);
 const pressed = new PressedKeys();
 const synth = new Synth();
@@ -198,13 +202,15 @@ function refreshStatus(): void {
 
 // --- Écrans -----------------------------------------------------------------
 
-function show(screen: 'library' | 'sheet' | 'game'): void {
+function show(screen: 'library' | 'sheet' | 'stats' | 'game'): void {
   each('.screen', (s) => (s.hidden = s.id !== screen));
 }
 
-function message(id: 'library-message' | 'sheet-message', text = ''): void {
+function message(id: 'library-message' | 'sheet-message' | 'backup-message', text = ''): void {
   el(id).textContent = text;
   el(id).hidden = !text;
+  // Au bas des réglages, le message serait sinon hors de vue.
+  if (text && id === 'backup-message') el(id).scrollIntoView({ block: 'nearest' });
 }
 
 function paint(node: HTMLElement, url: string): void {
@@ -214,22 +220,155 @@ function paint(node: HTMLElement, url: string): void {
 const minutes = (seconds: number) =>
   `${Math.floor(seconds / 60)} min ${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 
-function renderLibrary(): void {
-  const cards = library.entries.map((entry) => {
-    const card = document.createElement('button');
-    card.className = 'song';
-    card.dataset.song = entry.id;
-    const art = document.createElement('span');
-    art.className = 'art';
-    paint(art, entry.cover);
-    const title = document.createElement('strong');
-    title.textContent = entry.title;
-    const about = document.createElement('small');
-    about.textContent = entry.artist || entry.category;
-    card.append(art, title, about);
-    card.onclick = () => openSheet(entry.id);
-    return card;
+/** Ce que la bibliothèque montre : tout, les favoris, un thème, une collection ou les exercices. */
+let filter = 'all';
+const DRILLS_FILTER = 'drills';
+
+const resultsOf = (id: string) => attemptsOf(profiles.current).filter((a) => a.song === id);
+const workedOn = (id: string) => loops.some((l) => l.profile === profiles.current.id && l.song === id);
+const handsOf = ({ song }: Entry) => ({ L: song.notes.some((n) => n.hand === 'L'), R: song.notes.some((n) => n.hand === 'R') });
+
+/** Trophées du profil : ceux déjà gagnés le restent, même si une règle change un jour. */
+function trophiesOf(entry: Entry): Trophy[] {
+  if (entry.family) return [];
+  const kept = won.filter((t) => t.profile === profiles.current.id && t.song === entry.id).map((t) => t.trophy);
+  const earned = trophiesFor(resultsOf(entry.id), handsOf(entry));
+  return TROPHIES.map((t) => t.id).filter((t) => kept.includes(t) || earned.includes(t));
+}
+
+/** Garde les trophées mérités qui ne le sont pas encore, et les renvoie. */
+function award(entry: Entry): Trophy[] {
+  if (entry.family) return [];
+  const profile = profiles.current.id;
+  const results = resultsOf(entry.id).sort((a, b) => a.date.localeCompare(b.date));
+  const fresh: Trophy[] = [];
+  results.forEach((last, i) => {
+    for (const trophy of trophiesFor(results.slice(0, i + 1), handsOf(entry))) {
+      const key = trophyKey(profile, entry.id, trophy);
+      if (won.some((t) => t.key === key)) continue;
+      const trophyWon = { key, profile, song: entry.id, trophy, date: last.date };
+      won.push(trophyWon);
+      fresh.push(trophy);
+      // En cas d'échec, il sera retrouvé à partir des Examens à la prochaine ouverture.
+      saveTrophy(trophyWon).catch(() => {});
+    }
   });
+  return fresh;
+}
+
+const statItem = (entry: Entry): StatItem => ({
+  title: entry.title,
+  category: entry.family ?? entry.category,
+  attempts: resultsOf(entry.id),
+  worked: workedOn(entry.id),
+  trophies: trophiesOf(entry),
+  dates: Object.fromEntries(won.filter((t) => t.profile === profiles.current.id && t.song === entry.id).map((t) => [t.trophy, t.date])),
+});
+
+const icon = (name: string) => {
+  const box = h('span');
+  box.innerHTML = `<svg><use href="#i-${name}" /></svg>`;
+  return box.firstElementChild!;
+};
+
+function heart(entry: Entry): HTMLButtonElement {
+  const node = h('button', { class: 'glass round heart', label: `Favori : ${entry.title}`, onclick: () => {
+    shelf.toggleFavorite(entry.id);
+    renderLibrary();
+  } }, icon('heart'));
+  node.setAttribute('aria-pressed', String(shelf.isFavorite(entry.id)));
+  return node;
+}
+
+function songCard(entry: Entry): HTMLElement {
+  const art = h('span', { class: 'art' });
+  paint(art, entry.cover);
+  const scores = resultsOf(entry.id).map((a) => a.score);
+  const about = [entry.artist || entry.category, scores.length ? `${Math.max(...scores)}\u00a0%` : ''].filter(Boolean).join(', ');
+  const trophies = trophiesOf(entry);
+  const medals = h('span', { class: 'medals-row' }, ...trophies.map((t) => medal(t, true)));
+  if (trophies.length) {
+    medals.setAttribute('role', 'img');
+    medals.setAttribute('aria-label', `Trophées : ${TROPHIES.filter((t) => trophies.includes(t.id)).map((t) => t.name).join(', ')}`);
+  }
+  const card = h('button', { class: 'song', onclick: () => openSheet(entry.id) },
+    art, h('strong', {}, entry.title), h('small', {}, about), trophies.length ? medals : null);
+  card.dataset.song = entry.id;
+  return h('div', { class: 'card' }, card, heart(entry));
+}
+
+function drillList(): HTMLElement {
+  const families = [...new Set(library.drills.map((d) => d.family!))];
+  return h('div', { class: 'drills' }, ...families.map((family) =>
+    h('section', {}, h('h3', {}, family), ...library.drills.filter((d) => d.family === family).map((d) => {
+      const scores = resultsOf(d.id).map((a) => a.score);
+      const row = h('button', { class: 'drill', onclick: () => openSheet(d.id) },
+        h('span', {}, d.title, h('small', {}, d.level)), h('b', {}, scores.length ? `${Math.max(...scores)}\u00a0%` : ''));
+      row.dataset.song = d.id;
+      return row;
+    }))));
+}
+
+/** Morceaux du filtre choisi, avec son nom. Une collection suit les ajouts et les suppressions d'elle-même. */
+function shown(): { name: string; entries: Entry[] } {
+  const { entries } = library;
+  const collection = shelf.collections.find((c) => c.id === filter);
+  if (collection) return { name: collection.name, entries: entries.filter((e) => collection.songs.includes(e.id)) };
+  if (filter === 'favorites') return { name: 'Favoris', entries: entries.filter((e) => shelf.isFavorite(e.id)) };
+  const theme = filter.startsWith('theme:') ? filter.slice(6) : '';
+  if (theme && entries.some((e) => e.category === theme)) return { name: theme, entries: entries.filter((e) => e.category === theme) };
+  filter = 'all';
+  return { name: 'Tous les morceaux', entries };
+}
+
+function renderShelf(): void {
+  const themes = Object.keys(CATEGORIES).filter((c) => library.entries.some((e) => e.category === c));
+  const pills: [string, string][] = [
+    ['all', 'Tous'], ['favorites', 'Favoris'], [DRILLS_FILTER, 'Exercices des mains'],
+    ...themes.map((c): [string, string] => [`theme:${c}`, c]),
+    ...shelf.collections.map((c): [string, string] => [c.id, c.name]),
+  ];
+  const nav = el('shelf');
+  const { scrollLeft } = nav;
+  nav.replaceChildren(
+    ...pills.map(([id, name]) => {
+      const pill = h('button', { onclick: () => {
+        filter = id;
+        renderLibrary();
+      } }, name);
+      pill.setAttribute('aria-pressed', String(id === filter));
+      return pill;
+    }),
+    h('button', { class: 'new', onclick: () => openCollections(null) }, 'Gérer les collections'),
+  );
+  nav.scrollLeft = scrollLeft;
+}
+
+function renderLibrary(): void {
+  if (filter === DRILLS_FILTER) {
+    renderShelf();
+    const items = library.drills.map(statItem);
+    const good = items.filter((i) => validated(i.attempts, 'both', settings.threshold) > 0).length;
+    el('shelf-info').replaceChildren(
+      `${items.length} exercices pour séparer tes deux mains, ${plural(good, 'réussi')}`,
+      h('button', { class: 'link', onclick: () => openStats('Exercices des mains', () => drillStats(library.drills.map(statItem), settings.threshold)) }, 'Statistiques'),
+    );
+    el('songs').replaceChildren(drillList());
+    return;
+  }
+  const { name, entries } = shown();
+  renderShelf();
+  const everything = filter === 'all';
+  const mastered = entries.filter((e) => trophiesOf(e).includes('or')).length;
+  el('shelf-info').replaceChildren(
+    entries.length
+      ? `${plural(entries.length, 'morceau', 'morceaux')}, ${plural(mastered, 'maîtrisé')}`
+      : filter === 'favorites' ? 'Touche le cœur d’un morceau pour le retrouver ici.' : 'Aucun morceau ici. Ouvre un morceau, puis touche Collections.',
+    ...(entries.length
+      ? [h('button', { class: 'link', onclick: () => openStats(name, () => groupStats(entries.map(statItem), settings.threshold, everything)) }, 'Statistiques')]
+      : []),
+  );
+  const cards = entries.map(songCard);
   const add = document.createElement('label');
   add.className = 'song add';
   add.innerHTML =
@@ -242,13 +381,75 @@ function renderLibrary(): void {
     message('library-message');
     try {
       const id = await library.add(file);
+      filter = 'all';
       renderLibrary();
       openSheet(id);
     } catch (error) {
       message('library-message', error instanceof Error ? error.message : 'Ce morceau n’a pas pu être ajouté.');
     }
   };
-  el('songs').replaceChildren(...cards, add);
+  el('songs').replaceChildren(...cards, ...(everything ? [add] : []));
+}
+
+/** L'écran des statistiques revient là d'où il a été ouvert. */
+function openStats(title: string, content: () => HTMLElement[], from: 'library' | 'sheet' = 'library'): void {
+  el('stats-title').textContent = title;
+  el('stats-body').replaceChildren(...content());
+  button('stats-back').onclick = () => show(from);
+  show('stats');
+  el('stats').scrollTop = 0;
+}
+
+const songStatistics = () => {
+  if (!current) return;
+  const item = statItem(current);
+  openStats(item.title, () => songStats(item, settings.threshold, !!current!.family), 'sheet');
+};
+
+/** Collection en cours de renommage, ou null pour en créer une. */
+let renamingCollection: string | null = null;
+let collectionSong: Entry | null = null;
+
+/** Depuis un morceau, on coche ses collections. Depuis la bibliothèque, on les renomme ou on les supprime. */
+function openCollections(entry: Entry | null): void {
+  collectionSong = entry;
+  renamingCollection = null;
+  input('collection-name').value = '';
+  refreshCollections();
+  el<HTMLDialogElement>('collections').showModal();
+}
+
+function refreshCollections(): void {
+  el('collection-label').textContent = renamingCollection ? 'Nouveau nom' : 'Nouvelle collection';
+  button('collection-save').textContent = renamingCollection ? 'Enregistrer' : 'Créer';
+  el('collection-list').replaceChildren(...shelf.collections.map((c) => {
+    if (collectionSong) {
+      const box = h('input');
+      box.type = 'checkbox';
+      box.setAttribute('role', 'switch');
+      box.checked = c.songs.includes(collectionSong.id);
+      const id = collectionSong.id;
+      box.onchange = () => shelf.toggleIn(c.id, id);
+      return h('label', { class: 'pick' }, c.name, box);
+    }
+    const remove = h('button', { class: 'link danger', onclick: () => {
+      if (remove.textContent === 'Supprimer') {
+        remove.textContent = 'Toucher encore';
+        return;
+      }
+      shelf.remove(c.id);
+      renamingCollection = null;
+      refreshCollections();
+      renderLibrary();
+    } }, 'Supprimer');
+    return h('div', { class: 'pick' }, c.name, h('span', {},
+      h('button', { class: 'link', onclick: () => {
+        renamingCollection = c.id;
+        input('collection-name').value = c.name;
+        refreshCollections();
+        input('collection-name').focus();
+      } }, 'Renommer'), ' ', remove));
+  }));
 }
 
 function goHome(): void {
@@ -267,15 +468,23 @@ function openSheet(id: string): void {
   el('sheet-title').textContent = current.title;
   el('sheet-artist').textContent = current.artist;
   el('sheet-info').textContent = [
-    current.category,
+    current.family ?? current.category,
     current.level,
     minutes(song.duration),
     `${song.measures.length} mesure${song.measures.length > 1 ? "s" : ""}`,
   ].filter(Boolean).join(', ');
+  const drill = !!current.family;
+  el('sheet-links').parentElement!.hidden = drill;
+  button('sheet-collections').hidden = button('sheet-favorite').hidden = button('sheet-trophies').hidden = drill;
+  button('sheet-favorite').setAttribute('aria-pressed', String(shelf.isFavorite(id)));
+  const trophies = trophiesOf(current);
+  button('sheet-trophies').replaceChildren(...TROPHIES.map((t) => medal(t.id, trophies.includes(t.id))));
+  button('start-listen').textContent = drill ? 'Écouter l’exercice' : 'Écouter le morceau';
   el('sheet-fields').hidden = !current.own;
   input('edit-title').value = current.title;
   input('edit-artist').value = current.artist;
   el<HTMLSelectElement>('edit-category').value = current.category;
+  el<HTMLSelectElement>('edit-level').value = current.level;
   button('reset-art').hidden = !current.stored.cover && !current.stored.background;
   button('delete-song').hidden = !current.own;
   button('delete-song').textContent = 'Supprimer';
@@ -316,8 +525,9 @@ function startSong(mode: Mode, from?: number, loop: Loop | null = null): void {
   const exam = mode === 'exam' ? new Exam(song, toPlay, settings.tolerance) : null;
   game = { mode, hands, exercise, exam, tolerance: settings.tolerance, source: pianoHere() ? 'piano' : 'touch', lost: false, touchOffered: false, finished: false, loop };
   player.load(song);
-  // En Écoute, Pianote joue tout. Sinon, il joue l'autre main, si l'utilisateur le veut.
-  player.audible = (hand) => mode === 'listen' || (choice.other === 'play' && !mine(hand));
+  // En Écoute, Pianote joue aussi les mains choisies. L'autre main dépend du choix de l'utilisateur.
+  player.audible = (hand) => (mine(hand) ? mode === 'listen' : choice.other === 'play');
+  player.level = (hand) => (mine(hand) ? 1 : settings.otherVolume / 100);
   stage.shows = mine;
   stage.canScrub = mode !== 'exam';
   stage.autoSparks = mode === 'listen';
@@ -538,11 +748,21 @@ function refreshProfiles(): void {
   );
 }
 
+/** Retrouve les trophées mérités par les Examens passés avant l'arrivée des trophées. */
+function awardAll(): void {
+  if (attemptsLoaded && library.entries.length) library.entries.forEach(award);
+}
+
 function useProfile(id: string): void {
   profiles.choose(id);
   Object.assign(settings, loadSettings(id));
+  shelf.open(id);
+  filter = 'all';
+  choice.speed = settings.speed;
   applySettings();
   refreshProfiles();
+  awardAll();
+  renderLibrary();
 }
 
 button('open-profiles').onclick = () => {
@@ -724,6 +944,7 @@ function finishGame(): void {
   game.finished = true;
   hideNotice();
   showTurn();
+  el('result-trophies').replaceChildren();
   if (game.loop) showLoop(game.loop, game, current);
   else if (game.exam) showExam(game.exam.finish(), game, current);
   else showExercise(game.exercise!);
@@ -845,12 +1066,7 @@ function bindLoop(): void {
 }
 
 /** Plus haute vitesse réussie en Examen pour les mains choisies. Elle valide aussi toutes celles en dessous. */
-const validatedSpeed = () =>
-  Math.max(0, ...attemptsOf(profiles.current)
-    .filter((a) => a.song === current?.id && a.hands === choice.hands && a.score >= settings.threshold)
-    .map((a) => a.speed));
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+const validatedSpeed = () => (current ? validated(resultsOf(current.id), choice.hands, settings.threshold) : 0);
 
 /** Une étiquette par mesure à retravailler, avec ses erreurs en toutes lettres. */
 function showMeasures(details: Map<number, string>, open: ((measure: number) => void) | null): void {
@@ -924,6 +1140,8 @@ function showExam(r: ExamResult, g: Game, entry: Entry): void {
     tolerance: g.tolerance, source: g.source, date: new Date().toISOString(),
   };
   attempts.push(attempt);
+  el('result-trophies').replaceChildren(...award(entry).map((t) =>
+    h('div', {}, medal(t, true), `Trophée ${TROPHIES.find((x) => x.id === t)!.name} gagné`)));
   saveAttempt(attempt).catch(() => {
     el('result-text').textContent += ' Ce résultat n’a pas pu être enregistré sur l’iPad.';
   });
@@ -1004,6 +1222,9 @@ function applySettings(): void {
   el<HTMLSelectElement>('set-tolerance').value = settings.tolerance;
   el<HTMLSelectElement>('set-threshold').value = String(settings.threshold);
   input('set-volume').value = String(settings.volume);
+  input('set-other').value = String(settings.otherVolume);
+  el<HTMLSelectElement>('set-speed').value = String(settings.speed);
+  el<HTMLSelectElement>('set-ahead').value = String(settings.ahead);
   input('set-dim').value = String(settings.dim);
   input('set-blur').value = String(settings.blur);
   synth.volume = settings.volume / 100;
@@ -1036,7 +1257,17 @@ function bindSettings(): void {
     applySettings();
     refreshChoices();
   };
-  const sliders = { 'set-volume': 'volume', 'set-dim': 'dim', 'set-blur': 'blur' } as const;
+  el('set-speed').onchange = () => {
+    settings.speed = Number(el<HTMLSelectElement>('set-speed').value);
+    applySettings();
+    // Une partie en cours garde sa vitesse.
+    if (el('game').hidden) setSpeed(settings.speed);
+  };
+  el('set-ahead').onchange = () => {
+    settings.ahead = Number(el<HTMLSelectElement>('set-ahead').value);
+    applySettings();
+  };
+  const sliders = { 'set-volume': 'volume', 'set-other': 'otherVolume', 'set-dim': 'dim', 'set-blur': 'blur' } as const;
   for (const [id, key] of Object.entries(sliders)) {
     input(id).oninput = () => {
       settings[key] = Number(input(id).value);
@@ -1050,11 +1281,78 @@ function bindSettings(): void {
 segmented<HandChoice>('seg-hands', [['L', 'Gauche'], ['R', 'Droite'], ['both', 'Les deux']], (v) => (choice.hands = v));
 segmented<'play' | 'mute'>('seg-other', [['play', 'Jouée par Pianote'], ['mute', 'Silencieuse']], (v) => (choice.other = v));
 segmented<number>('seg-speed', SPEEDS.map((s) => [s, String(s)]), setSpeed);
-el('speed').replaceChildren(...SPEEDS.map((s) => new Option(`${s}\u00a0%`, String(s))));
+for (const id of ['speed', 'set-speed']) el(id).replaceChildren(...SPEEDS.map((s) => new Option(`${s}\u00a0%`, String(s))));
 el('speed').onchange = () => setSpeed(Number(el<HTMLSelectElement>('speed').value));
 el('edit-category').replaceChildren(...Object.keys(CATEGORIES).map((c) => new Option(c, c)));
 
 button('open-free').onclick = openFree;
+button('sheet-stats').onclick = button('sheet-trophies').onclick = songStatistics;
+button('sheet-collections').onclick = () => openCollections(current);
+button('sheet-favorite').onclick = () => {
+  if (!current) return;
+  shelf.toggleFavorite(current.id);
+  button('sheet-favorite').setAttribute('aria-pressed', String(shelf.isFavorite(current.id)));
+};
+el('collection-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = input('collection-name').value.trim();
+  if (!name) return;
+  if (renamingCollection) shelf.rename(renamingCollection, name);
+  else shelf.create(name, collectionSong?.id);
+  renamingCollection = null;
+  input('collection-name').value = '';
+  refreshCollections();
+  renderLibrary();
+});
+
+/** Sauvegarde préparée : l'iPad n'accepte le partage que juste après un toucher. */
+let backup: File | null = null;
+const backupButton = button('make-backup');
+backupButton.onclick = async () => {
+  try {
+    if (!backup) {
+      backupButton.disabled = true;
+      message('backup-message', 'Préparation de la sauvegarde.');
+      backup = await makeBackup();
+      backupButton.textContent = 'Enregistrer le fichier prêt';
+      return message('backup-message', 'La sauvegarde est prête. Touche le bouton, puis « Enregistrer dans Fichiers ».');
+    }
+    if (navigator.canShare?.({ files: [backup] })) await navigator.share({ files: [backup] });
+    else {
+      const url = URL.createObjectURL(backup);
+      const link = h('a');
+      link.href = url;
+      link.download = backup.name;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    }
+    message('backup-message', 'Vérifie que le fichier se trouve bien dans Fichiers.');
+    resetBackup();
+  } catch (error) {
+    // Partage refermé sans rien choisir : la sauvegarde reste prête.
+    if (error instanceof DOMException && error.name === 'AbortError') return;
+    resetBackup();
+    message('backup-message', 'La sauvegarde n’a pas pu être faite. Tes données sur l’iPad ne sont pas touchées.');
+  } finally {
+    backupButton.disabled = false;
+  }
+};
+function resetBackup(): void {
+  backup = null;
+  backupButton.textContent = 'Sauvegarder mes données dans un fichier';
+}
+input('load-backup').onchange = async () => {
+  const file = input('load-backup').files?.[0];
+  input('load-backup').value = '';
+  if (!file) return;
+  message('backup-message', 'Lecture de la sauvegarde.');
+  try {
+    await restoreBackup(file);
+    location.reload();
+  } catch (error) {
+    message('backup-message', error instanceof Error ? error.message : 'Cette sauvegarde n’a pas pu être reprise.');
+  }
+};
 each('[data-home]', (b) => (b.onclick = goHome));
 button('start-exercise').onclick = () => startSong('exercise');
 button('start-exam').onclick = () => startSong('exam');
@@ -1066,6 +1364,7 @@ bindTimeline();
 input('edit-title').onchange = () => void changeCurrent((id) => library.change(id, { title: input('edit-title').value.trim() || 'Sans titre' }));
 input('edit-artist').onchange = () => void changeCurrent((id) => library.change(id, { artist: input('edit-artist').value.trim() }));
 el('edit-category').onchange = () => void changeCurrent((id) => library.change(id, { category: el<HTMLSelectElement>('edit-category').value }));
+el('edit-level').onchange = () => void changeCurrent((id) => library.change(id, { level: el<HTMLSelectElement>('edit-level').value }));
 button('swap-hands').onclick = () => void changeCurrent((id) => library.change(id, { swapped: !current?.stored.swapped }));
 button('reset-art').onclick = () => void changeCurrent((id) => library.change(id, { cover: undefined, background: undefined }));
 for (const [id, kind] of [['pick-cover', 'cover'], ['pick-background', 'background']] as const) {
@@ -1097,6 +1396,8 @@ el('zoom').addEventListener('pointerdown', showZoom);
 const settingsDialog = el<HTMLDialogElement>('settings');
 each('[data-settings]', (b) => (b.onclick = () => {
   pauseGame();
+  resetBackup();
+  message('backup-message');
   settingsDialog.showModal();
 }));
 each('[data-status]', (b) => (b.onclick = () => {
@@ -1140,25 +1441,32 @@ new ResizeObserver(() => {
   drawTimeline();
 }).observe(document.body);
 
+choice.speed = settings.speed;
 applySettings();
 refreshStatus();
 refreshProfiles();
 // À deux, on choisit qui joue à l'ouverture : un score ne va pas au mauvais profil.
 if (profiles.list.length > 1) el<HTMLDialogElement>('profiles').showModal();
-allAttempts()
-  .then((all) => {
-    attempts = all;
-    attemptsLoaded = true;
-    refreshProfiles();
-  })
-  .catch(() => {});
-allLoops()
-  .then((all) => (loops = all))
-  .catch(() => {});
-library
-  .load()
-  .catch(() => message('library-message', 'Tes morceaux ajoutés n’ont pas pu être chargés. Le stockage de l’application est peut-être bloqué.'))
-  .finally(renderLibrary);
+const loading = Promise.all([
+  Promise.all([allAttempts(), allLoops(), allTrophies()])
+    .then(([a, l, t]) => {
+      attempts = a;
+      loops = l;
+      won = t;
+      attemptsLoaded = true;
+      refreshProfiles();
+    })
+    .catch(() => {}),
+  library
+    .load()
+    .catch(() => message('library-message', 'Tes morceaux ajoutés n’ont pas pu être chargés. Le stockage de l’application est peut-être bloqué.')),
+]);
+void loading.then(() => {
+  awardAll();
+  renderLibrary();
+});
+// Demande à l'iPad de ne pas effacer ces données pour gagner de la place.
+void navigator.storage?.persist?.().catch(() => {});
 void midi.connect();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

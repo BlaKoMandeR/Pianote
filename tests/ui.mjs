@@ -398,6 +398,197 @@ async function speeds() {
   await check('aucune erreur avec les vitesses', async () => assert.deepEqual(errors, []));
 }
 
+/** Ajoute des Examens déjà terminés, comme s'ils avaient été joués. */
+const seed = (page, list) => page.evaluate((all) => new Promise((done) => {
+  const r = indexedDB.open('pianote');
+  r.onsuccess = () => {
+    const t = r.result.transaction('essais', 'readwrite');
+    for (const a of all) t.objectStore('essais').add({ hands: 'both', speed: 100, accuracy: a.score, counts: {}, missed: 0, wrong: 0, total: 9, tolerance: 'normale', source: 'piano', ...a });
+    t.oncomplete = () => { r.result.close(); done(); };
+  };
+}), list);
+
+async function shelves() {
+  const { page, errors, shot } = await open();
+  const pill = (name) => page.locator('#shelf button', { hasText: name });
+  const cards = () => page.locator('.song strong').allTextContents();
+  await check('favoris et collections : par profil, sans toucher aux morceaux', async () => {
+    const all = await cards();
+    await page.locator('.card .heart').first().click();
+    assert.equal(await page.locator('.card .heart').first().getAttribute('aria-pressed'), 'true');
+    await pill('Favoris').click();
+    assert.deepEqual(await cards(), all.slice(0, 1));
+    await page.locator('.song').first().click();
+    await page.locator('#sheet-collections').click();
+    await page.locator('#collection-name').fill('Du soir');
+    await page.locator('#collection-save').click();
+    assert.equal(await page.locator('#collection-list input').isChecked(), true);
+    await shot('24-collections');
+    await page.locator('#collections [data-close]').click();
+    await page.locator('[data-home]').click();
+    await page.reload();
+    await pill('Du soir').click();
+    assert.deepEqual(await cards(), all.slice(0, 1));
+    await pill('Gérer').click();
+    await page.locator('#collection-list .link', { hasText: 'Renommer' }).click();
+    await page.locator('#collection-name').fill('Du matin');
+    await page.locator('#collection-save').click();
+    await shot('25-gerer');
+    assert.equal(await pill('Du matin').count(), 1);
+    const remove = page.locator('#collection-list .danger');
+    await remove.click();
+    await remove.click();
+    assert.equal(await pill('Du matin').count(), 0);
+    await page.locator('#collections [data-close]').click();
+    assert.deepEqual(await cards(), all);
+    await page.locator('#open-profiles').click();
+    await page.locator('#profile-name').fill('Camille');
+    await page.locator('#profile-save').click();
+    await page.locator('#profiles [data-close]').click();
+    assert.equal(await page.locator('.card .heart[aria-pressed=true]').count(), 0);
+  });
+  await check('aucune erreur avec les collections', async () => assert.deepEqual(errors, []));
+}
+
+async function trophies() {
+  const { page, errors, shot, send } = await open();
+  const song = 'au-clair-de-la-lune';
+  await check('trophées : anciens Examens comptés, acquis pour toujours, statistiques justes', async () => {
+    await seed(page, [
+      { song, score: 62, speed: 50, date: '2026-12-20T10:00:00Z' },
+      { song, score: 91, date: '2026-12-22T10:00:00Z' },
+      { song, score: 78, hands: 'R', speed: 75, date: '2026-12-21T10:00:00Z' },
+      { song: 'hymne-a-la-joie', score: 64, hands: 'L', speed: 50, date: '2026-12-23T10:00:00Z' },
+      { song: 'exo-1', score: 95, date: '2026-12-24T10:00:00Z' },
+    ]);
+    await page.reload();
+    const medals = page.locator(`[data-song="${song}"] .medal`);
+    await medals.nth(2).waitFor();
+    assert.equal(await medals.count(), 3);
+    await shot('26-bibliotheque');
+    await page.locator('#shelf-info .link').click();
+    const text = await page.locator('#stats').innerText();
+    // Les exercices des mains ne comptent pas dans les morceaux.
+    assert.match(text, /Commencés\s+100\s%/);
+    assert.match(text, /Terminés\s+50\s%/);
+    assert.match(text, /Maîtrisés\s+50\s%/);
+    assert.match(text, /Vitesses validées\s+25\s%\s+4 sur 16/);
+    assert.match(text, /Trophées\s+50\s%\s+4 sur 8/);
+    await shot('27-statistiques');
+    await page.locator('#stats').evaluate((n) => n.scrollTo(0, 900));
+    await shot('27-statistiques-suite');
+    await page.locator('#stats-back').click();
+    await page.locator(`[data-song="${song}"]`).click();
+    await shot('28-fiche');
+    await page.locator('#sheet-trophies').click();
+    assert.match(await page.locator('#stats').innerText(), /Gagné le 22 déc/);
+    await shot('29-stats-morceau');
+    await page.locator('#stats-back').click();
+    // Les Examens disparaissent, les trophées restent.
+    await page.evaluate(() => new Promise((done) => {
+      const r = indexedDB.open('pianote');
+      r.onsuccess = () => { const t = r.result.transaction('essais', 'readwrite'); t.objectStore('essais').clear(); t.oncomplete = () => { r.result.close(); done(); }; };
+    }));
+    await page.reload();
+    await medals.nth(2).waitFor();
+    assert.equal(await medals.count(), 3);
+  });
+  await check('trophée annoncé à la fin de l’Examen', async () => {
+    await addSmallSong(page);
+    await page.evaluate(() => document.querySelector('#start-exam').addEventListener('click', () => {
+      [60, 64, 67, 72].forEach((n, i) => setTimeout(() => {
+        window.sim.send('e', 0x90, n, 80);
+        setTimeout(() => window.sim.send('e', 0x80, n, 0), 440);
+      }, 2500 + i * 500));
+    }));
+    await page.locator('#start-exam').click();
+    await page.locator('#result').waitFor();
+    assert.match(await page.locator('#result-trophies').textContent(), /Trophée Bronze gagné/);
+    await page.waitForTimeout(500);
+    await shot('30-trophee');
+  });
+  await check('aucune erreur avec les trophées', async () => assert.deepEqual(errors, []));
+}
+
+async function drills() {
+  const { page, errors, shot, send } = await open();
+  await check('exercices des mains : à part, avec leurs statistiques', async () => {
+    await page.locator('#shelf button', { hasText: 'Exercices des mains' }).click();
+    assert.equal(await page.locator('.drill').count(), 16);
+    await shot('31-exercices');
+    await page.locator('.drill').first().click();
+    assert.equal(await page.locator('#sheet-trophies').isVisible(), false);
+    assert.equal(await page.locator('#pick-cover').isVisible(), false);
+    await shot('32-fiche-exercice');
+    await page.locator('#start-exercise').click();
+    await page.waitForTimeout(3000);
+    await shot('33-exercice');
+    await page.locator('#leave').click();
+    await page.locator('[data-home]').click();
+    await page.locator('#shelf-info .link').click();
+    assert.match(await page.locator('#stats').innerText(), /Progression par famille/);
+    await shot('34-stats-exercices');
+  });
+  await check('aucune erreur avec les exercices', async () => assert.deepEqual(errors, []));
+}
+
+async function backup() {
+  const a = await open();
+  const b = await open();
+  await check('sauvegarde : tout se retrouve sur un autre iPad, sans doublon', async () => {
+    await addSmallSong(a.page);
+    await a.page.locator('#edit-level').selectOption('Facile');
+    await a.page.locator('#sheet-info', { hasText: 'Facile' }).waitFor();
+    await a.page.locator('#sheet-favorite').click();
+    await a.page.locator('[data-home]').click();
+    await a.page.locator('#open-profiles').click();
+    await a.page.locator('.profile .link', { hasText: 'Renommer' }).click();
+    await a.page.locator('#profile-name').fill('Alex');
+    await a.page.locator('#profile-save').click();
+    await a.page.locator('#profiles [data-close]').click();
+    await seed(a.page, [{ song: 'hymne-a-la-joie', score: 92, date: '2026-12-22T10:00:00Z' }]);
+    await a.page.reload();
+    await a.page.locator('[data-song="hymne-a-la-joie"] .medal').first().waitFor();
+    await a.page.locator('#library [data-settings]').click();
+    await a.page.locator('#set-speed').selectOption('75');
+    await a.page.locator('#set-ahead').selectOption('5');
+    await a.page.locator('#set-other').fill('40');
+    await a.page.locator('#make-backup').click();
+    await a.page.locator('#make-backup', { hasText: 'prêt' }).waitFor();
+    await a.shot('35-sauvegarde');
+    await a.page.evaluate(() => { navigator.canShare = undefined; });
+    const [file] = await Promise.all([a.page.waitForEvent('download'), a.page.locator('#make-backup').click()]);
+    const path = await file.path();
+    const { readFileSync } = await import('node:fs');
+    const load = async () => {
+      if (!(await b.page.locator('#settings').isVisible())) await b.page.locator('#library [data-settings]').click();
+      await Promise.all([b.page.waitForEvent('load'), b.page.locator('#load-backup').setInputFiles({ name: 's.json', mimeType: 'application/json', buffer: readFileSync(path) })]);
+      await b.page.locator('[data-song="hymne-a-la-joie"] .medal').nth(2).waitFor();
+    };
+    await load();
+    await load();
+    assert.equal(await b.page.locator('#open-profiles span').textContent(), 'Alex');
+    assert.equal(await b.page.locator('.song', { hasText: 'Petit' }).count(), 1);
+    assert.equal(await b.page.locator('.card .heart[aria-pressed=true]').count(), 1);
+    await b.page.locator('[data-song="hymne-a-la-joie"]').click();
+    assert.match(await b.page.locator('#sheet-best').textContent(), /à 75\s%/);
+    await b.page.locator('#sheet-stats').click();
+    assert.match(await b.page.locator('#stats').innerText(), /Examens terminés\s+1\s/);
+    // Le morceau ajouté est jouable, pas seulement affiché.
+    await b.page.locator('#stats-back').click();
+    await b.page.locator('[data-home]').click();
+    await b.page.locator('.song', { hasText: 'Petit' }).click();
+    assert.match(await b.page.locator('#sheet-info').textContent(), /Facile/);
+  });
+  await check('fichier quelconque refusé, rien n’est perdu', async () => {
+    await b.page.locator('[data-home]').click();
+    await b.page.locator('#library [data-settings]').click();
+    await b.page.locator('#load-backup').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') });
+    await b.page.locator('#backup-message', { hasText: 'pas une sauvegarde' }).waitFor();
+  });
+  await check('aucune erreur avec la sauvegarde', async () => assert.deepEqual([...a.errors, ...b.errors], []));
+}
+
 async function twoProfiles() {
   const { page, errors, shot } = await open();
   const best = () => page.locator('#sheet-best').textContent();
@@ -492,9 +683,9 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, exercise, longNote, exam, loop, speeds, twoProfiles, unplugged, noMidi };
+  const groups = { keyboard, songs, imports, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
-  const results = await Promise.allSettled(chosen.map((name) => groups[name]()));;
+  const results = await Promise.allSettled(chosen.map((name) => groups[name]()));
   const failed = results.filter((r) => r.status === 'rejected');
   failed.forEach((f) => console.error('✗', String(f.reason.stack).slice(0, 900)));
   if (failed.length) process.exitCode = 1;

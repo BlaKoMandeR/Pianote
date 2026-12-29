@@ -32,8 +32,6 @@ interface Hit {
 
 const FLASH_MS = 260;
 const LABEL_MS = 800;
-/** Durée de morceau visible au-dessus du clavier, en secondes. */
-const LOOKAHEAD = 3.4;
 /** Vitesse des traînées sans morceau, en points par seconde. */
 const TRAIL_SPEED = 170;
 const SPARK_MS = 650;
@@ -184,19 +182,19 @@ export class Stage {
   ): void {
     const { notes, measures } = this.player.song!;
     const time = this.player.position;
-    const scale = top / LOOKAHEAD;
+    const scale = top / this.settings.ahead;
     const yOf = (t: number) => top - (t - time) * scale;
 
     ctx.fillStyle = 'rgb(255 255 255 / .15)';
     for (const m of measures) {
-      if (m >= time && m <= time + LOOKAHEAD) ctx.fillRect(0, Math.round(yOf(m)), w, 1);
+      if (m >= time && m <= time + this.settings.ahead) ctx.fillRect(0, Math.round(yOf(m)), w, 1);
     }
 
     let next = Infinity;
     const sounding = new Set<SongNote>();
     for (let i = firstFrom(notes, time - this.longest - 0.01); i < notes.length; i++) {
       const n = notes[i]!;
-      if (n.start > time + LOOKAHEAD) break;
+      if (n.start > time + this.settings.ahead) break;
       if (n.end <= time || !this.shows(n.hand)) continue;
       const k = keyOf(n.note)!;
       const mark = this.mark(n);
@@ -375,7 +373,7 @@ export class Stage {
 
   private advanceGlide(elapsed: number, top: number): void {
     if (this.glide === 0) return;
-    this.player.seek(this.player.position + (this.glide * elapsed * LOOKAHEAD) / top);
+    this.player.seek(this.player.position + (this.glide * elapsed * this.settings.ahead) / top);
     this.glide *= Math.exp(-elapsed * 4);
     if (Math.abs(this.glide) < 12) {
       this.glide = 0;
@@ -470,7 +468,7 @@ export class Stage {
       drag.at = e.timeStamp;
       // Les notes suivent le doigt : vers le bas on avance, vers le haut on revient.
       const top = p.h - this.keyboardHeight(p.h);
-      this.player.seek(drag.from + ((p.y - drag.y) * LOOKAHEAD) / top);
+      this.player.seek(drag.from + ((p.y - drag.y) * this.settings.ahead) / top);
     });
     const end = (e: PointerEvent) => {
       if (!fingers.delete(e.pointerId)) return;

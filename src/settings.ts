@@ -16,10 +16,16 @@ export interface Settings {
   tolerance: Tolerance;
   /** Score d'Examen qui valide une vitesse. */
   threshold: number;
+  /** Vitesse proposée à l'ouverture. */
+  speed: number;
+  /** Volume de l'autre main, par rapport au reste. */
+  otherVolume: number;
+  /** Durée de morceau visible au-dessus du clavier, en secondes. */
+  ahead: number;
   view: View;
 }
 
-const keyOf = (profile: string) => (profile === FIRST ? 'pianote.reglages' : `pianote.reglages.${profile}`);
+export const keyOf = (profile: string) => (profile === FIRST ? 'pianote.reglages' : `pianote.reglages.${profile}`);
 const DEFAULTS: Settings = {
   letters: true,
   touchSound: true,
@@ -31,6 +37,9 @@ const DEFAULTS: Settings = {
   blur: 6,
   tolerance: 'normale',
   threshold: 90,
+  speed: 100,
+  otherVolume: 100,
+  ahead: 3.4,
   view: FULL_VIEW,
 };
 

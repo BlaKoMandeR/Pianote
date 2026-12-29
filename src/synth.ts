@@ -110,7 +110,7 @@ export class Synth {
   }
 
   /** Joue une note. Sans `duration`, elle dure jusqu'à `release`. */
-  play(note: number, velocity: number, when = 0, duration?: number): void {
+  play(note: number, velocity: number, when = 0, duration?: number, level = 1): void {
     if (!this.ctx || !this.out) return;
     const at = Math.max(this.ctx.currentTime, when);
     const { buffer, base } = this.model(note);
@@ -123,7 +123,7 @@ export class Synth {
     // Plus la note est jouée fort, plus elle est brillante.
     tone.type = 'lowpass';
     tone.frequency.value = Math.min(14000, frequency(note) * 3 + 600 + 7000 * force * force);
-    gain.gain.value = 0.05 + 0.4 * force ** 1.4;
+    gain.gain.value = (0.05 + 0.4 * force ** 1.4) * level;
     source.connect(tone).connect(gain).connect(this.out);
     source.start(at);
     const voice: Voice = { note, gain, source, held: duration === undefined };

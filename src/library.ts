@@ -1,5 +1,6 @@
 import { CATEGORIES, artUrl, type Theme } from './art';
 import { BUILTIN } from './builtin';
+import { DRILLS } from './drills';
 import { parseMidi } from './midifile';
 import { swapHands, type Song } from './song';
 import { allSongs, deleteSong, prepareImage, saveSong, type StoredSong } from './store';
@@ -12,6 +13,8 @@ export interface Entry {
   category: string;
   level: string;
   own: boolean;
+  /** Famille d'un exercice des mains. Absent pour un morceau. */
+  family?: string;
   song: Song;
   cover: string;
   background: string;
@@ -20,6 +23,11 @@ export interface Entry {
 
 export class Library {
   entries: Entry[] = [];
+  /** Exercices des mains, à part des morceaux et de leurs statistiques. */
+  readonly drills: Entry[] = DRILLS.map((d) => ({
+    id: d.id, title: d.title, artist: d.goal, category: 'Exercice des mains', level: d.level, own: false, family: d.family,
+    song: d.song, cover: artUrl('classique'), background: artUrl('classique'), stored: { id: d.id },
+  }));
   private urls: string[] = [];
   private last: Promise<void> = Promise.resolve();
 
@@ -35,7 +43,7 @@ export class Library {
     for (const s of own) {
       try {
         const category = s.category ?? 'Autres';
-        const base = { title: s.title ?? 'Sans titre', artist: s.artist ?? '', category, level: '', own: true, song: parseMidi(s.midi!) };
+        const base = { title: s.title ?? 'Sans titre', artist: s.artist ?? '', category, level: s.level ?? '', own: true, song: parseMidi(s.midi!) };
         this.entries.push(this.entry(s, base, CATEGORIES[category] ?? 'autres'));
       } catch (e) {
         console.warn('Morceau illisible', s.id, e);
@@ -66,7 +74,7 @@ export class Library {
   }
 
   find(id: string): Entry | undefined {
-    return this.entries.find((e) => e.id === id);
+    return this.entries.find((e) => e.id === id) ?? this.drills.find((e) => e.id === id);
   }
 
   /** Vérifie puis garde un fichier MIDI. Renvoie l'identifiant du nouveau morceau. */

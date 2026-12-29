@@ -13,6 +13,8 @@ export class Player {
   playing = false;
   /** Décide si Pianote joue le son de cette main. */
   audible: (hand: Hand) => boolean = () => true;
+  /** Volume des notes jouées par Pianote pour cette main, de 0 à 1. */
+  level: (hand: Hand) => number = () => 1;
   /** Appelé régulièrement pendant la lecture. */
   onTick: () => void = () => {};
   /** Le morceau est allé jusqu'au bout de lui-même. */
@@ -135,7 +137,7 @@ export class Player {
       const n = notes[this.next++]!;
       if (!this.audible(n.hand)) continue;
       const when = this.anchorAudio + (n.start - this.anchorSong) / this.rate;
-      this.synth.play(n.note, n.velocity, when, (n.soundEnd - n.start) / this.rate);
+      this.synth.play(n.note, n.velocity, when, (n.soundEnd - n.start) / this.rate, this.level(n.hand));
     }
     if (now > duration + 0.6) {
       this.pause();
