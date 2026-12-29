@@ -1,5 +1,6 @@
 // Vérifie l'application construite dans un vrai navigateur, avec un piano SIMULÉ.
 // Ces tests ne remplacent pas l'essai avec le Feurich sur l'iPad.
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -865,6 +866,33 @@ async function sizes() {
   await check('aucune erreur avec ces écrans', async () => assert.deepEqual(errors, []));
 }
 
+async function backdrop() {
+  const { page, errors, shot } = await open();
+  await check('fond : l’image s’arrête au ras du clavier, à toutes les tailles', async () => {
+    await page.locator('[data-song="hymne-a-la-joie"]').click();
+    await page.locator('#start-listen').click();
+    for (const [width, height] of [[1194, 834], [1194, 760], [1024, 700], [800, 340]]) {
+      await page.setViewportSize({ width, height });
+      const bottom = await page.locator('#backdrop').evaluate((e) => e.getBoundingClientRect().bottom);
+      const wanted = height - Math.min(250, Math.max(110, height * 0.31));
+      assert.ok(Math.abs(bottom - wanted) < 1, `${bottom} au lieu de ${wanted}`);
+    }
+    for (const width of [1024, 1194]) {
+      await page.setViewportSize({ width, height: 760 });
+      const [zoom, bar] = [await page.locator('#zoom').boundingBox(), await page.locator('#listen-bar').boundingBox()];
+      assert.ok(zoom.x >= 0 && zoom.x + zoom.width <= bar.x, `zoom jusqu'à ${zoom.x + zoom.width}, barre à ${bar.x}`);
+    }
+    // Une vraie image du lot, si elle est là, pour juger à l'œil. Jamais dans le dépôt.
+    if (process.env.FOND) {
+      const url = `data:image/jpeg;base64,${(await readFile(process.env.FOND)).toString('base64')}`;
+      await page.locator('#backdrop div').evaluate((e, u) => { e.style.backgroundImage = `url("${u}")`; }, url);
+    }
+    await page.waitForTimeout(500);
+    await shot('48-fond');
+  });
+  await check('aucune erreur avec le fond', async () => assert.deepEqual(errors, []));
+}
+
 async function frozenSound() {
   const { page, errors, shot } = await open();
   await check('son figé comme sur l’iPad : le morceau avance quand même, puis le son revient', async () => {
@@ -909,7 +937,7 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, sizes, frozenSound, noMidi };
+  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, sizes, backdrop, frozenSound, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
   const results = await Promise.allSettled(chosen.map((name) => groups[name]()));
   const failed = results.filter((r) => r.status === 'rejected');

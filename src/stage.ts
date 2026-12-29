@@ -122,6 +122,7 @@ export class Stage {
     });
   }
 
+  /** À garder égal au bas de #backdrop dans style.css. */
   private keyboardHeight(h: number): number {
     return Math.min(250, Math.max(110, h * 0.31));
   }

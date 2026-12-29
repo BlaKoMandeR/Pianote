@@ -83,6 +83,9 @@ h3 { font-size: 15px; font-weight: 500; color: var(--soft); margin: 18px 0 8px; 
 /* Jeu */
 #game { background: linear-gradient(#101116, #0a0b0e); touch-action: none; overflow: hidden; }
 #backdrop, #backdrop div { position: absolute; inset: 0; background-size: cover; background-position: center; }
+/* Le fond s'arrête au-dessus du clavier (même hauteur que keyboardHeight dans stage.ts), et on coupe plutôt le ciel que le premier plan. */
+#backdrop { bottom: clamp(110px, 31%, 250px); }
+#backdrop div { background-position: center 85%; }
 #backdrop::after { content: ''; position: absolute; inset: 0; background: #0a0b0e; opacity: var(--dim, .6); }
 #stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #game > header { pointer-events: none; }
@@ -101,6 +104,8 @@ h3 { font-size: 15px; font-weight: 500; color: var(--soft); margin: 18px 0 8px; 
 #minimap { flex: 1; min-width: 120px; height: 46px; touch-action: none; }
 .loop-bar { position: absolute; z-index: 2; right: calc(20px + env(safe-area-inset-right)); top: calc(74px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 14px; padding: 4px 4px 4px 20px; font-variant-numeric: tabular-nums; }
 .loop-bar button { height: 44px; padding: 0 18px; border-radius: 99px; background: rgb(255 255 255 / .14); font-weight: 600; }
+/* La barre d'écoute ou de passage est à droite : le zoom se range à gauche. */
+#game:has(.loop-bar:not([hidden])) .zoom { left: calc(20px + env(safe-area-inset-left)); transform: none; width: min(760px, 100vw - 340px); }
 .notice { position: absolute; z-index: 3; left: 50%; top: 24%; transform: translateX(-50%); width: min(620px, 92vw); border-radius: 26px; padding: 18px 22px; background: rgb(30 31 38 / .92); font-size: 17px; line-height: 1.4; }
 .notice div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .notice button { height: 46px; padding: 0 20px; border-radius: 99px; background: rgb(255 255 255 / .14); font-weight: 600; }
