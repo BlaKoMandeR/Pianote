@@ -207,7 +207,7 @@ function show(screen: 'library' | 'sheet' | 'stats' | 'game'): void {
   each('.screen', (s) => (s.hidden = s.id !== screen));
 }
 
-function message(id: 'library-message' | 'sheet-message' | 'backup-message', text = ''): void {
+function message(id: 'library-message' | 'sheet-message' | 'edit-message' | 'backup-message', text = ''): void {
   el(id).textContent = text;
   el(id).hidden = !text;
   // Au bas des réglages, le message serait sinon hors de vue.
@@ -471,15 +471,16 @@ function openSheet(id: string): void {
     `${song.measures.length} mesure${song.measures.length > 1 ? "s" : ""}`,
   ].filter(Boolean).join(', ');
   const drill = !!current.family;
-  el('sheet-links').parentElement!.hidden = drill;
+  el('sheet-left').hidden = button('open-edit').hidden = drill;
   button('sheet-collections').hidden = button('sheet-favorite').hidden = button('sheet-trophies').hidden = drill;
   button('sheet-favorite').setAttribute('aria-pressed', String(shelf.isFavorite(id)));
   const trophies = trophiesOf(current);
   button('sheet-trophies').replaceChildren(...TROPHIES.map((t) => medal(t.id, trophies.includes(t.id))));
-  button('start-listen').textContent = drill ? 'Écouter l’exercice' : 'Écouter le morceau';
   el('sheet-fields').hidden = !current.own;
-  input('edit-title').value = current.title;
-  input('edit-artist').value = current.artist;
+  // Un champ en cours de saisie n'est pas remis à son ancienne valeur.
+  for (const [field, value] of [['edit-title', current.title], ['edit-artist', current.artist]] as const) {
+    if (document.activeElement !== input(field)) input(field).value = value;
+  }
   el<HTMLSelectElement>('edit-category').value = current.category;
   el<HTMLSelectElement>('edit-level').value = current.level;
   button('reset-art').hidden = !current.stored.cover && !current.stored.background;
@@ -497,12 +498,12 @@ async function changeCurrent(action: (id: string) => Promise<void>): Promise<voi
   if (!current) return;
   const { id } = current;
   try {
-    message('sheet-message');
+    message('edit-message');
     await action(id);
     // L'utilisateur a pu quitter la fiche pendant l'enregistrement.
     if (!el('sheet').hidden && current?.id === id) openSheet(id);
   } catch (error) {
-    message('sheet-message', error instanceof Error ? error.message : 'La modification n’a pas pu être enregistrée.');
+    message('edit-message', error instanceof Error ? error.message : 'La modification n’a pas pu être enregistrée.');
   }
 }
 
@@ -525,7 +526,8 @@ function startSong(mode: Mode, from?: number, loop: Loop | null = null): void {
   // En Écoute, Pianote joue aussi les mains choisies. L'autre main dépend du choix de l'utilisateur.
   player.audible = (hand) => (mine(hand) ? mode === 'listen' : choice.other === 'play');
   player.level = (hand) => (mine(hand) ? 1 : settings.otherVolume / 100);
-  stage.shows = mine;
+  // En Écoute, on voit tout ce qu'on entend.
+  stage.shows = (hand) => mine(hand) || (mode === 'listen' && player.audible(hand));
   stage.canScrub = mode !== 'exam';
   stage.autoSparks = mode === 'listen';
   stage.mark = (n) => {
@@ -964,6 +966,7 @@ function nextTurn(loop: Loop): boolean {
 
 function showTurn(): void {
   const loop = game?.loop;
+  el('listen-bar').hidden = game?.mode !== 'listen';
   el('loop-bar').hidden = !loop || game!.finished;
   if (loop) el('loop-turn').textContent = `Tour ${loop.turns.length + 1}${loop.count ? ` sur ${loop.count}` : ''}`;
 }
@@ -1276,7 +1279,7 @@ function bindSettings(): void {
 // --- Branchements -----------------------------------------------------------
 
 segmented<HandChoice>('seg-hands', [['L', 'Gauche'], ['R', 'Droite'], ['both', 'Les deux']], (v) => (choice.hands = v));
-segmented<'play' | 'mute'>('seg-other', [['play', 'Jouée par Pianote'], ['mute', 'Silencieuse']], (v) => (choice.other = v));
+segmented<'play' | 'mute'>('seg-other', [['play', 'Par Pianote'], ['mute', 'Silencieuse']], (v) => (choice.other = v));
 segmented<number>('seg-speed', SPEEDS.map((s) => [s, String(s)]), setSpeed);
 for (const id of ['speed', 'set-speed']) el(id).replaceChildren(...SPEEDS.map((s) => new Option(`${s}\u00a0%`, String(s))));
 el('speed').onchange = () => setSpeed(Number(el<HTMLSelectElement>('speed').value));
@@ -1284,6 +1287,11 @@ el('edit-category').replaceChildren(...Object.keys(CATEGORIES).map((c) => new Op
 
 button('open-free').onclick = openFree;
 button('sheet-stats').onclick = button('sheet-trophies').onclick = songStatistics;
+button('open-edit').onclick = () => {
+  message('edit-message');
+  button('delete-song').textContent = 'Supprimer';
+  el<HTMLDialogElement>('edit').showModal();
+};
 button('sheet-collections').onclick = () => openCollections(current);
 button('sheet-favorite').onclick = () => {
   if (!current) return;
@@ -1352,6 +1360,12 @@ input('load-backup').onchange = async () => {
 };
 each('[data-home]', (b) => (b.onclick = goHome));
 button('start-exercise').onclick = () => startSong('exercise');
+/** De l'Écoute à l'Exercice, à partir de la mesure entendue. */
+button('try-song').onclick = () => {
+  const at = player.ended ? undefined : player.position;
+  player.pause();
+  startSong('exercise', at);
+};
 button('start-exam').onclick = () => startSong('exam');
 button('start-listen').onclick = () => startSong('listen');
 button('leave').onclick = leaveGame;
@@ -1378,6 +1392,7 @@ button('delete-song').onclick = async () => {
     return;
   }
   if (current) await library.remove(current.id);
+  el<HTMLDialogElement>('edit').close();
   goHome();
 };
 

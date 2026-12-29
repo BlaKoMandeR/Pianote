@@ -247,6 +247,7 @@ async function imports() {
     await page.locator('#add-song').setInputFiles({ name: 'Mon_essai.mid', mimeType: 'audio/midi', buffer: midi });
     await page.locator('#sheet').waitFor();
     assert.equal(await page.locator('#sheet-title').textContent(), 'Mon essai');
+    await page.locator('#open-edit').click();
     await page.locator('#edit-category').selectOption({ index: 1 });
     await page.locator('#pick-cover').setInputFiles(`${SHOTS}/0-image.png`);
     await page.locator('#pick-background').setInputFiles(`${SHOTS}/0-image.png`);
@@ -255,6 +256,8 @@ async function imports() {
     await page.locator('.song', { hasText: 'Mon essai' }).click();
     assert.match(await page.locator('#sheet-cover').evaluate((n) => n.style.backgroundImage), /blob:/);
     await shot('9-import');
+    await page.locator('#open-edit').click();
+    await shot('9-modifier');
     await page.locator('#delete-song').click();
     await page.locator('#delete-song').click();
     await page.locator('#library').waitFor();
@@ -688,8 +691,10 @@ async function backup() {
   const b = await open();
   await check('sauvegarde : tout se retrouve sur un autre iPad, sans doublon', async () => {
     await addSmallSong(a.page);
+    await a.page.locator('#open-edit').click();
     await a.page.locator('#edit-level').selectOption('Facile');
     await a.page.locator('#sheet-info', { hasText: 'Facile' }).waitFor();
+    await a.page.locator('#edit [data-close]').click();
     await a.page.locator('#sheet-favorite').click();
     await a.page.locator('[data-home]').click();
     await a.page.locator('#open-profiles').click();
@@ -823,6 +828,42 @@ async function unplugged() {
   await check('aucune erreur au débranchement', async () => assert.deepEqual(errors, []));
 }
 
+async function sizes() {
+  const { page, errors, shot } = await open();
+  await check('fiche : tout tient sans défiler, quelle que soit la barre du navigateur', async () => {
+    await addSmallSong(page);
+    await page.locator('#open-edit').click();
+    await page.locator('#edit-title').fill('Un titre de morceau vraiment assez long pour deux lignes');
+    await page.locator('#edit-artist').fill('Une artiste');
+    await page.locator('#edit-artist').blur();
+    await page.locator('#sheet-artist', { hasText: 'Une artiste' }).waitFor();
+    await page.locator('#edit [data-close]').click();
+    await page.locator('#seg-hands [data-value="R"]').click();
+    for (const [width, height] of [[1194, 834], [1194, 760], [1194, 700], [1194, 660], [1024, 700]]) {
+      await page.setViewportSize({ width, height });
+      const box = await page.locator('#sheet').evaluate((n) => [n.scrollHeight - n.clientHeight, n.scrollWidth - n.clientWidth]);
+      assert.deepEqual(box, [0, 0], `${width} x ${height}`);
+      await shot(`45-fiche-${width}-${height}`);
+    }
+  });
+  await check('écoute : tout joue seul, puis « À toi de jouer » lance l’Exercice', async () => {
+    await page.setViewportSize({ width: 1194, height: 760 });
+    await page.locator('[data-home]').click();
+    await page.locator('[data-song="hymne-a-la-joie"]').click();
+    await page.locator('#seg-hands [data-value="both"]').click();
+    await page.locator('#start-listen').click();
+    await page.waitForTimeout(3300);
+    await shot('46-ecoute');
+    await page.locator('#try-song').click();
+    assert.equal(await page.locator('#listen-bar').isVisible(), false);
+    await page.waitForTimeout(3500);
+    // L'Exercice attend la note : le morceau n'avance plus seul.
+    assert.match(await page.locator('#measure').textContent(), /Mesure [12]$/);
+    await page.locator('#leave').click();
+  });
+  await check('aucune erreur avec ces écrans', async () => assert.deepEqual(errors, []));
+}
+
 async function noMidi() {
   const safari = await browser.newContext({ viewport: { width: 1194, height: 790 } });
   await safari.addInitScript(() => { Navigator.prototype.requestMIDIAccess = undefined; });
@@ -834,7 +875,7 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, noMidi };
+  const groups = { keyboard, songs, imports, recordings, microphone, batch, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, sizes, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
   const results = await Promise.allSettled(chosen.map((name) => groups[name]()));
   const failed = results.filter((r) => r.status === 'rejected');

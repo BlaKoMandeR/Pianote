@@ -62,6 +62,8 @@ export function drawKeyboard(ctx: CanvasRenderingContext2D, o: KeyboardOptions):
     g.addColorStop(1, to);
     return g;
   };
+  // Une touche annoncée se colore sans s'enfoncer : seule celle qui joue descend.
+  const isDown = (t: Tint | null) => !!t && t !== TINTS.nextRight && t !== TINTS.nextLeft;
   const ivory = vertical('#dcdde3', '#f3f3f6');
   ivory.addColorStop(0.12, '#ffffff');
 
@@ -79,13 +81,21 @@ export function drawKeyboard(ctx: CanvasRenderingContext2D, o: KeyboardOptions):
     const tint = o.tint(k.note);
     ctx.fillStyle = tint ? vertical(tint.from, tint.to) : ivory;
     ctx.beginPath();
-    ctx.roundRect(x + 0.6, o.y, unit - 1.2, o.h - (tint ? 1 : 5), [0, 0, radius, radius]);
+    ctx.roundRect(x + 0.6, o.y, unit - 1.2, o.h - (isDown(tint) ? 0 : 9), [0, 0, radius, radius]);
     ctx.fill();
+    if (isDown(tint)) {
+      // Ombre du haut : la touche passe sous ses voisines.
+      const shade = ctx.createLinearGradient(0, o.y, 0, o.y + o.h * 0.22);
+      shade.addColorStop(0, 'rgb(0 0 0 / .5)');
+      shade.addColorStop(1, 'rgb(0 0 0 / 0)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(x + 0.6, o.y, unit - 1.2, o.h * 0.22);
+    }
     if (!o.letters) continue;
     const isC = k.note % 12 === 0;
     ctx.fillStyle = tint ? tint.ink : '#6c6e78';
     ctx.font = `600 ${Math.min(19, unit * (isC ? 0.44 : 0.5))}px ${FONT}`;
-    ctx.fillText(isC ? k.letter + octaveOf(k.note) : k.letter, x + unit / 2, o.y + o.h - 18);
+    ctx.fillText(isC ? k.letter + octaveOf(k.note) : k.letter, x + unit / 2, o.y + o.h - (isDown(tint) ? 13 : 22));
   }
   for (const k of BLACK_KEYS) {
     if (!visible(k)) continue;
@@ -107,7 +117,7 @@ export function drawKeyboard(ctx: CanvasRenderingContext2D, o: KeyboardOptions):
       ctx.fillStyle = g;
     }
     ctx.beginPath();
-    ctx.roundRect(x + edge, o.y, w - edge * 2, h - (tint ? 3 : Math.min(9, h * 0.1)), [0, 0, radius, radius]);
+    ctx.roundRect(x + edge, o.y, w - edge * 2, h - (isDown(tint) ? 2 : Math.min(11, h * 0.1)), [0, 0, radius, radius]);
     ctx.fill();
     // Sous 20 points de large, « C# » serait illisible.
     if (o.letters && w >= 20) {

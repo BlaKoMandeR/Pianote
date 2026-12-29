@@ -42,44 +42,31 @@
         <span class="space"></span>
         <button id="sheet-stats" class="glass pill">Statistiques</button>
         <button id="sheet-collections" class="glass pill">Collections</button>
+        <button id="open-edit" class="glass pill">Modifier</button>
         <button id="sheet-favorite" class="glass round heart" aria-label="Favori"><svg><use href="#i-heart" /></svg></button>
       </header>
       <div class="sheet-body">
-        <div class="sheet-left">
+        <div id="sheet-left" class="sheet-left">
           <div id="sheet-cover" class="cover"></div>
-          <div id="sheet-links" class="links">
-            <label class="link">Changer la bannière<input id="pick-cover" type="file" accept="image/*" /></label>
-            <label class="link">Changer le fond<input id="pick-background" type="file" accept="image/*" /></label>
-            <button id="reset-art" class="link">Images d'origine</button>
-            <button id="delete-song" class="link danger">Supprimer</button>
-          </div>
         </div>
         <div class="sheet-right">
           <h2 id="sheet-title"></h2>
           <p id="sheet-artist" class="soft"></p>
           <p id="sheet-info" class="info"></p>
           <button id="sheet-trophies" class="sheet-trophies" aria-label="Voir les trophées"></button>
-          <div id="sheet-fields" class="fields">
-            <label>Titre<input id="edit-title" type="text" autocomplete="off" /></label>
-            <label>Artiste<input id="edit-artist" type="text" autocomplete="off" /></label>
-            <label>Catégorie<select id="edit-category"></select></label>
-            <label>Difficulté<select id="edit-level"><option value="">Non précisée</option><option>Débutant</option><option>Facile</option><option>Intermédiaire</option><option>Avancé</option></select></label>
+          <div class="hands">
+            <div><h3>Mains à jouer</h3><div id="seg-hands" class="glass seg" role="radiogroup" aria-label="Mains à jouer"></div></div>
+            <div id="other-hand"><h3>L'autre main</h3><div id="seg-other" class="glass seg" role="radiogroup" aria-label="L'autre main"></div></div>
           </div>
-          <h3>Mains à jouer</h3>
-          <div id="seg-hands" class="glass seg" role="radiogroup" aria-label="Mains à jouer"></div>
-          <div id="other-hand"><h3>L'autre main</h3><div id="seg-other" class="glass seg" role="radiogroup" aria-label="L'autre main"></div></div>
           <h3>Vitesse, en %</h3>
           <div id="seg-speed" class="glass seg" role="radiogroup" aria-label="Vitesse, en pourcentage"></div>
-          <p id="hands-note" class="hands-note" hidden><span>Mains séparées par estimation.</span> <button id="swap-hands" class="link">Inverser les mains</button></p>
           <p id="sheet-best" class="info"></p>
           <div class="modes">
+            <button id="start-listen" class="primary listen">Écouter<small>Les touches jouent seules</small></button>
             <button id="start-exercise" class="primary">Exercice<small>Le morceau t'attend</small></button>
-            <button id="start-exam" class="primary exam">Examen<small>Sans attendre, avec un score</small></button>
+            <button id="start-exam" class="primary exam">Examen<small>Avec un score</small></button>
           </div>
-          <div class="more">
-            <button id="open-loop" class="link">Travailler un passage</button>
-            <button id="start-listen" class="link">Écouter le morceau</button>
-          </div>
+          <div class="more"><button id="open-loop" class="link">Travailler un passage</button></div>
           <p id="sheet-message" class="message" role="alert" hidden></p>
         </div>
       </div>
@@ -116,6 +103,7 @@
       </div>
       <div id="last" class="last"></div>
       <div id="loop-bar" class="glass loop-bar" hidden><span id="loop-turn"></span><button id="stop-loop">Arrêter</button></div>
+      <div id="listen-bar" class="glass loop-bar" hidden><span>Écoute</span><button id="try-song">À toi de jouer</button></div>
       <div id="notice" class="glass notice" role="status" hidden><p id="notice-text"></p><div id="notice-actions"></div></div>
       <div id="countdown" class="countdown" role="status" hidden></div>
       <div id="hint" class="hint">
@@ -150,6 +138,24 @@
       <p id="loop-last" class="info"></p>
       <button id="start-loop" class="primary wide">Commencer</button>
       <p class="version">Le passage recommence tout seul et attend tes notes, comme en Exercice. Il ne change pas tes scores.</p>
+    </dialog>
+
+    <dialog id="edit">
+      <div class="head"><h2>Modifier</h2><button class="link" data-close>Terminé</button></div>
+      <div id="sheet-fields" class="fields">
+        <label>Titre<input id="edit-title" type="text" autocomplete="off" /></label>
+        <label>Artiste<input id="edit-artist" type="text" autocomplete="off" /></label>
+        <label>Catégorie<select id="edit-category"></select></label>
+        <label>Difficulté<select id="edit-level"><option value="">Non précisée</option><option>Débutant</option><option>Facile</option><option>Intermédiaire</option><option>Avancé</option></select></label>
+      </div>
+      <p id="hands-note" class="hands-note" hidden><span>Mains séparées par estimation.</span> <button id="swap-hands" class="link">Inverser les mains</button></p>
+      <div id="sheet-links" class="links">
+        <label class="link">Changer la bannière<input id="pick-cover" type="file" accept="image/*" /></label>
+        <label class="link">Changer le fond<input id="pick-background" type="file" accept="image/*" /></label>
+        <button id="reset-art" class="link">Images d'origine</button>
+        <button id="delete-song" class="link danger">Supprimer</button>
+      </div>
+      <p id="edit-message" class="message" role="alert" hidden></p>
     </dialog>
 
     <dialog id="add">
@@ -220,7 +226,7 @@
       <label class="row"><span>Reprendre une sauvegarde</span><input id="load-backup" type="file" accept=".json,application/json" /></label>
       <p id="backup-message" class="info" role="status" hidden></p>
       <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
-      <p class="version">Version 1.2</p>
+      <p class="version">Version 1.3</p>
     </dialog>
 
     <dialog id="diagnostic">
