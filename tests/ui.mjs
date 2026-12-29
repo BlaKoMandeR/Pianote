@@ -798,9 +798,10 @@ async function unplugged() {
   const act = (name) => page.locator('#notice button', { hasText: name }).click();
   await check('piano débranché : pause, choix, décompte, reprise sans note manquée', async () => {
     await addSmallSong(page);
+    // Coupure minutée dans la page : un ordinateur chargé ne la décale pas sur la note suivante.
+    await page.evaluate(() => document.querySelector('#start-exam').addEventListener('click', () => setTimeout(() => window.sim.unplug(), 2700), { once: true }));
     await page.locator('#start-exam').click();
-    await page.waitForTimeout(2700);
-    await page.evaluate(() => window.sim.unplug());
+    await page.locator('#notice').waitFor();
     assert.equal(await playing(), false);
     await shot('15-debranche');
     await page.locator('#play').click();
