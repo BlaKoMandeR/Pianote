@@ -19,7 +19,8 @@ const check = async (name, fn) => {
   console.log('✓', name);
 };
 
-try {
+// Trois groupes indépendants, chacun dans son navigateur vierge, lancés en même temps.
+async function open() {
   const context = await browser.newContext({ viewport: { width: 1194, height: 790 }, hasTouch: true, deviceScaleFactor: 2 });
   await context.addInitScript(() => {
     const port = (id, name) => ({ id, name, state: 'connected', onmidimessage: null });
@@ -37,15 +38,26 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto(URL);
-  const status = () => page.locator('#status span').textContent();
+  const status = () => page.locator('#game [data-status] span').textContent();
   const last = () => page.locator('#last small').textContent();
   const shown = () => page.locator('#last').evaluate((n) => n.classList.contains('show'));
   const shot = (n) => page.waitForTimeout(250).then(() => page.screenshot({ path: `${SHOTS}/${n}.png` }));
   const send = (...a) => page.evaluate((x) => window.sim.send(...x), a);
 
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, points) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const view = () => page.evaluate(() => JSON.parse(localStorage.getItem('pianote.reglages')).view);
+  return { context, page, errors, status, last, shown, shot, send, touch, view };
+}
+
+async function keyboard() {
+  const { context, page, errors, status, last, shown, shot, send, touch, view } = await open();
   await check('piano vu mais pas annoncé connecté avant la première note', async () => {
     assert.equal(await status(), 'Piano détecté');
-    await shot('1-accueil');
+    await shot('1-bibliotheque');
+    await page.locator('#open-free').click();
+    await shot('1-clavier');
   });
   await check('accord reçu, doublons ignorés', async () => {
     for (const n of [60, 63, 67]) for (const p of ['e', 'm']) await send(p, 0x90, n, 90);
@@ -53,7 +65,7 @@ try {
     assert.equal(await last(), 'C4  D#4  G4');
     await page.waitForTimeout(500);
     await shot('2-accord');
-    await page.locator('#status').click();
+    await page.locator('#game [data-status]').click();
     assert.match(await page.locator('#diag-count').textContent(), /^3, 3 doublons/);
     await send('e', 0xb0, 64, 127);
     await shot('3-diagnostic');
@@ -71,10 +83,6 @@ try {
     assert.equal(await shown(), false);
   });
 
-  const cdp = await context.newCDPSession(page);
-  const touch = (type, points) =>
-    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
-  const view = () => page.evaluate(() => JSON.parse(localStorage.getItem('pianote.reglages')).view);
   await check('accord à trois doigts, écartement compris : joue sans zoomer', async () => {
     const before = await view();
     await touch('touchStart', [[540, 770], [590, 770], [640, 770]]);
@@ -133,7 +141,7 @@ try {
     assert.deepEqual(await view(), { start: 0, size: 52 });
   });
   await check('réglages conservés après fermeture', async () => {
-    await page.locator('#open-settings').click();
+    await page.locator('#game [data-settings]').click();
     await page.locator('#set-letters').click();
     await shot('5-reglages');
     await page.reload();
@@ -148,12 +156,94 @@ try {
   });
   await check('aucune erreur dans la page', async () => assert.deepEqual(errors, []));
 
+}
+
+async function songs() {
+  const { page, errors, shot, touch } = await open();
+  await check('morceau : fiche, choix des mains, notes qui descendent', async () => {
+    await page.locator('[data-song="hymne-a-la-joie"]').click();
+    await shot('6-fiche');
+    await page.locator('#start').click();
+    await page.waitForTimeout(5200);
+    await shot('7-jeu');
+    const m = async () => Number((await page.locator('#measure').textContent()).split(' ')[1]);
+    assert.ok((await m()) >= 2, 'le morceau avance');
+    await page.waitForTimeout(500);
+    assert.ok(await page.locator('#zoom').evaluate((n) => n.classList.contains('away')));
+    // Glisser vers le bas avance et met en pause.
+    const before = await m();
+    await touch('touchStart', [[600, 150]]);
+    for (let y = 170; y <= 500; y += 30) await touch('touchMove', [[600, y]]);
+    await page.waitForTimeout(100);
+    await touch('touchMove', [[600, 501]]);
+    await touch('touchEnd', []);
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Lecture');
+    assert.ok((await m()) > before);
+    // La frise ramène au début ou à la fin.
+    const b = await page.locator('#ticks').boundingBox();
+    await page.mouse.click(b.x + b.width * 0.75, b.y + 10);
+    const far = await m();
+    await page.mouse.click(b.x + b.width * 0.25, b.y + 10);
+    assert.ok(far > (await m()));
+    await page.locator('#speed').selectOption('50');
+    await page.locator('#leave').click();
+    assert.equal(await page.locator('#seg-speed [aria-checked="true"]').textContent(), '50');
+    await page.locator('#seg-hands [data-value="R"]').click();
+    await page.locator('#seg-sound [data-value="other"]').click();
+    await page.locator('#start').click();
+    await page.waitForTimeout(3500);
+    await shot('8-main-droite');
+    await page.locator('#leave').click();
+    await page.locator('#seg-hands [data-value="both"]').click();
+    assert.equal(await page.locator('#seg-sound [aria-checked="true"]').textContent(), 'Tout');
+    await page.locator('[data-home]').click();
+  });
+  await check('aucune erreur dans les morceaux', async () => assert.deepEqual(errors, []));
+}
+
+async function imports() {
+  const { page, errors, shot } = await open();
+  await check('import : fichier refusé expliqué, fichier MIDI gardé, images, suppression', async () => {
+    await page.screenshot({ path: `${SHOTS}/0-image.png` });
+    await page.locator('#add-song').setInputFiles({ name: 'photo.mid', mimeType: 'audio/midi', buffer: Buffer.from('pas un morceau') });
+    await page.locator('#library-message').waitFor();
+    const events = [];
+    for (const n of [60, 64, 67, 72]) events.push(0, 0x90, n, 80, 96, 0x80, n, 0);
+    events.push(0, 0xff, 0x2f, 0);
+    const midi = Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from('MTrk'), 0, 0, 0, events.length, ...events]);
+    await page.locator('#add-song').setInputFiles({ name: 'Mon_essai.mid', mimeType: 'audio/midi', buffer: midi });
+    await page.locator('#sheet').waitFor();
+    assert.equal(await page.locator('#sheet-title').textContent(), 'Mon essai');
+    await page.locator('#edit-category').selectOption({ index: 1 });
+    await page.locator('#pick-cover').setInputFiles(`${SHOTS}/0-image.png`);
+    await page.locator('#pick-background').setInputFiles(`${SHOTS}/0-image.png`);
+    await page.waitForFunction(() => document.querySelector('#sheet-art').style.backgroundImage.includes('blob:'));
+    await page.reload();
+    await page.locator('.song', { hasText: 'Mon essai' }).click();
+    assert.match(await page.locator('#sheet-cover').evaluate((n) => n.style.backgroundImage), /blob:/);
+    await shot('9-import');
+    await page.locator('#delete-song').click();
+    await page.locator('#delete-song').click();
+    await page.locator('#library').waitFor();
+    assert.equal(await page.locator('.song', { hasText: 'Mon essai' }).count(), 0);
+  });
+  await check('aucune erreur dans l’import', async () => assert.deepEqual(errors, []));
+}
+
+async function noMidi() {
   const safari = await browser.newContext({ viewport: { width: 1194, height: 790 } });
   await safari.addInitScript(() => { Navigator.prototype.requestMIDIAccess = undefined; });
   const p2 = await safari.newPage();
   await p2.goto(URL);
   await check('navigateur sans MIDI : message clair', async () =>
     assert.match(await p2.locator('#hint-text').textContent(), /MIDIWeb/));
+}
+
+try {
+  const results = await Promise.allSettled([keyboard(), songs(), imports(), noMidi()]);
+  const failed = results.filter((r) => r.status === 'rejected');
+  failed.forEach((f) => console.error('✗', String(f.reason.stack).slice(0, 900)));
+  if (failed.length) process.exitCode = 1;
   console.log(`${ok} vérifications réussies`);
 } finally {
   await browser.close();

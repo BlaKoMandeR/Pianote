@@ -4,47 +4,114 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="theme-color" content="#11151c" />
+    <meta name="theme-color" content="#0d0e12" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <title>Pianote</title>
   </head>
   <body>
-    <header class="bar">
-      <h1>Pianote</h1>
-      <div class="zoom" role="group" aria-label="Zoom du clavier">
-        <button id="zoom-out" class="icon" aria-label="Réduire">−</button>
-        <canvas id="minimap" aria-label="Vue des 88 touches : glisser le cadre pour se déplacer, tirer ses bords pour zoomer"></canvas>
-        <button id="zoom-in" class="icon" aria-label="Agrandir">+</button>
-        <button id="zoom-full" class="text">88 touches</button>
-        <button id="zoom-lock" class="text" aria-pressed="false">Verrouiller</button>
-      </div>
-      <button id="status" class="status"><i></i><span></span></button>
-      <button id="open-settings" class="text">Réglages</button>
-    </header>
+    <svg hidden>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9" /><circle cx="15.5" cy="7" r="2.5" /><circle cx="8.5" cy="17" r="2.5" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 6v12M16 6v12" stroke-width="4" /></symbol>
+      <symbol id="i-again" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.3-5.2M5 4v4.5h4.5" /></symbol>
+    </svg>
 
-    <main>
+    <section id="library" class="screen">
+      <header>
+        <h1>Pianote</h1>
+        <button id="open-free" class="glass pill">Clavier</button>
+        <button class="glass pill status" data-status><i></i><span></span></button>
+        <button class="glass round" data-settings aria-label="Réglages"><svg><use href="#i-gear" /></svg></button>
+      </header>
+      <div id="songs" class="songs"></div>
+      <p id="library-message" class="message" role="alert" hidden></p>
+    </section>
+
+    <section id="sheet" class="screen" hidden>
+      <div id="sheet-art" class="banner"></div>
+      <header>
+        <button class="glass round" data-home aria-label="Retour aux morceaux"><svg><use href="#i-back" /></svg></button>
+      </header>
+      <div class="sheet-body">
+        <div class="sheet-left">
+          <div id="sheet-cover" class="cover"></div>
+          <div class="links">
+            <label class="link">Changer la bannière<input id="pick-cover" type="file" accept="image/*" /></label>
+            <label class="link">Changer le fond<input id="pick-background" type="file" accept="image/*" /></label>
+            <button id="reset-art" class="link">Images d'origine</button>
+            <button id="delete-song" class="link danger">Supprimer</button>
+          </div>
+        </div>
+        <div class="sheet-right">
+          <h2 id="sheet-title"></h2>
+          <p id="sheet-artist" class="soft"></p>
+          <p id="sheet-info" class="info"></p>
+          <div id="sheet-fields" class="fields">
+            <label>Titre<input id="edit-title" type="text" autocomplete="off" /></label>
+            <label>Artiste<input id="edit-artist" type="text" autocomplete="off" /></label>
+            <label>Catégorie<select id="edit-category"></select></label>
+          </div>
+          <h3>Mains affichées</h3>
+          <div id="seg-hands" class="glass seg" role="radiogroup" aria-label="Mains affichées"></div>
+          <h3>Pianote joue</h3>
+          <div id="seg-sound" class="glass seg" role="radiogroup" aria-label="Pianote joue"></div>
+          <h3>Vitesse, en %</h3>
+          <div id="seg-speed" class="glass seg" role="radiogroup" aria-label="Vitesse, en pourcentage"></div>
+          <p id="hands-note" class="hands-note" hidden><span>Mains séparées par estimation.</span> <button id="swap-hands" class="link">Inverser les mains</button></p>
+          <button id="start" class="primary">Commencer</button>
+          <p id="sheet-message" class="message" role="alert" hidden></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="game" class="screen" hidden>
+      <div id="backdrop"><div></div></div>
       <canvas id="stage"></canvas>
-      <div id="last" class="last" aria-live="off"></div>
+      <header>
+        <button class="glass round" id="leave" aria-label="Quitter"><svg><use href="#i-back" /></svg></button>
+        <button class="glass round" id="play" aria-label="Lecture"><svg><use id="play-icon" href="#i-play" /></svg></button>
+        <div class="glass timeline" id="timeline" role="slider" tabindex="0" aria-label="Position dans le morceau" aria-valuemin="1">
+          <span id="measure"></span><canvas id="ticks"></canvas><span id="measures"></span>
+        </div>
+        <h2 id="free-title">Clavier</h2>
+        <label class="glass pill select" id="speed-pill"><select id="speed" aria-label="Vitesse"></select></label>
+        <button class="glass pill status" data-status><i></i><span></span></button>
+        <button class="glass round" data-settings aria-label="Réglages"><svg><use href="#i-gear" /></svg></button>
+      </header>
+      <div id="zoom" class="glass zoom" role="group" aria-label="Zoom du clavier">
+        <button id="zoom-out" aria-label="Réduire">−</button>
+        <canvas id="minimap" aria-label="Vue des 88 touches : glisser le cadre pour se déplacer, tirer ses bords pour zoomer"></canvas>
+        <button id="zoom-in" aria-label="Agrandir">+</button>
+        <button id="zoom-full">88 touches</button>
+        <button id="zoom-lock" aria-pressed="false">Verrouiller</button>
+      </div>
+      <div id="last" class="last"></div>
       <div id="hint" class="hint">
         <p id="hint-text"></p>
         <button id="connect" class="primary">Connecter le piano</button>
       </div>
-    </main>
+    </section>
 
     <dialog id="settings">
-      <div class="head"><h2>Réglages</h2><button class="text" data-close>Fermer</button></div>
-      <label><span>Lettres sur les touches</span><input id="set-letters" type="checkbox" role="switch" /></label>
+      <div class="head"><h2>Réglages</h2><button class="link" data-close>Fermer</button></div>
+      <label><span>Lettres sur les touches et les notes</span><input id="set-letters" type="checkbox" role="switch" /></label>
+      <label><span>Éclats lumineux</span><input id="set-effects" type="checkbox" role="switch" /></label>
       <label><span>Son du clavier à l'écran</span><input id="set-sound" type="checkbox" role="switch" /></label>
+      <label><span>Volume de Pianote</span><input id="set-volume" type="range" min="0" max="100" /></label>
+      <label><span>Image de fond</span><input id="set-background" type="checkbox" role="switch" /></label>
+      <label><span>Assombrir le fond</span><input id="set-dim" type="range" min="0" max="90" /></label>
+      <label><span>Flouter le fond</span><input id="set-blur" type="range" min="0" max="30" /></label>
       <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
-      <p class="version">Version 0.1.1, phase 1</p>
+      <p class="version">Version 0.2, phase 2</p>
     </dialog>
 
     <dialog id="diagnostic">
       <div class="head">
         <h2>Diagnostic MIDI</h2>
-        <div><button id="reconnect" class="text">Rechercher le piano</button><button class="text" data-close>Fermer</button></div>
+        <div><button id="reconnect" class="link">Rechercher le piano</button><button class="link" data-close>Fermer</button></div>
       </div>
       <p id="diag-state" class="diag-state"></p>
       <canvas id="diag-keys" aria-hidden="true"></canvas>
@@ -58,7 +125,7 @@
         <section>
           <h3>Messages reçus <span id="diag-count"></span></h3>
           <ol id="diag-log"></ol>
-          <button id="diag-clear" class="text">Effacer la liste</button>
+          <button id="diag-clear" class="link">Effacer la liste</button>
         </section>
       </div>
     </dialog>

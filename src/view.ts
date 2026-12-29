@@ -50,3 +50,9 @@ export function pinch(view: View, from: [number, number], to: [number, number]):
   const anchor = view.start + middle(from) * view.size;
   return normalize({ size, start: anchor - middle(to) * size });
 }
+
+/** Vue qui montre toutes les touches utiles d'un morceau, avec un peu de marge. */
+export function viewFor(first: number, last: number): View {
+  const size = Math.max(20, last - first + 4);
+  return normalize({ size, start: (first + last) / 2 - size / 2 });
+}

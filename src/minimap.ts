@@ -1,4 +1,4 @@
-import { COLORS, drawKeyboard, fit } from './canvas';
+import { TINTS, drawKeyboard, fit } from './canvas';
 import { WHITE_COUNT } from './notes';
 import { FULL_VIEW, dragLeftEdge, dragRightEdge, move, type View } from './view';
 import type { PressedKeys } from './keys-state';
@@ -25,15 +25,15 @@ export class Minimap {
     const inner = w - PAD * 2;
     ctx.clearRect(0, 0, w, h);
     drawKeyboard(ctx, {
-      view: FULL_VIEW, letters: false, pressed: (n) => this.pressed.has(n), x: PAD, y: 9, w: inner, h: h - 18,
+      view: FULL_VIEW, letters: false, tint: (n) => (this.pressed.has(n) ? TINTS.played : null), x: PAD, y: 9, w: inner, h: h - 18,
     });
     const { start, size } = this.settings.view;
     const x1 = PAD + (start / WHITE_COUNT) * inner;
     const x2 = PAD + ((start + size) / WHITE_COUNT) * inner;
-    ctx.fillStyle = 'rgb(17 21 28 / .68)';
+    ctx.fillStyle = 'rgb(16 17 22 / .7)';
     ctx.fillRect(PAD, 9, x1 - PAD, h - 18);
     ctx.fillRect(x2, 9, w - PAD - x2, h - 18);
-    ctx.strokeStyle = this.settings.locked ? '#7b8594' : COLORS.amber;
+    ctx.strokeStyle = this.settings.locked ? '#7b8594' : '#ffc247';
     ctx.fillStyle = ctx.strokeStyle;
     ctx.lineWidth = 2;
     ctx.strokeRect(x1, 6, x2 - x1, h - 12);

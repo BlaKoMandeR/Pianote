@@ -1,4 +1,4 @@
-import { drawKeyboard, fit } from './canvas';
+import { TINTS, drawKeyboard, fit } from './canvas';
 import { frenchOf, isOnKeyboard, letterOf, octaveOf } from './notes';
 import { FULL_VIEW } from './view';
 import type { PressedKeys } from './keys-state';
@@ -58,7 +58,7 @@ export class Diagnostic {
     byId('diag-state').textContent = this.stateText();
     const { ctx, w, h } = fit(byId('diag-keys') as HTMLCanvasElement);
     ctx.clearRect(0, 0, w, h);
-    drawKeyboard(ctx, { view: FULL_VIEW, letters: false, pressed: (n) => this.pressed.has(n), x: 0, y: 0, w, h });
+    drawKeyboard(ctx, { view: FULL_VIEW, letters: false, tint: (n) => (this.pressed.has(n) ? TINTS.played : null), x: 0, y: 0, w, h });
 
     const rows: [string, string][] = this.last
       ? [
