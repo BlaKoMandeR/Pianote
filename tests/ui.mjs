@@ -2,7 +2,7 @@
 // Ces tests ne remplacent pas l'essai avec le Feurich sur l'iPad.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const URL = 'http://localhost:4173/';
@@ -11,7 +11,37 @@ mkdirSync(SHOTS, { recursive: true });
 const server = spawn('npx', ['vite', 'preview', '--port', '4173', '--strictPort'], { detached: true });
 await new Promise((r) => server.stdout.on('data', (d) => String(d).includes('4173') && r()));
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome' });
+/** Petit enregistrement de piano fabriqué : huit notes connues, une basse toutes les quatre. */
+const TUNE = [60, 64, 67, 72, 67, 64, 62, 60];
+function tuneWav() {
+  const rate = 22050;
+  const data = new Float32Array(rate * 6);
+  const strike = (note, at, level) => {
+    for (let p = 1; p <= 6; p++) {
+      const w = (2 * Math.PI * 440 * 2 ** ((note - 69) / 12) * p) / rate;
+      for (let i = 0; i < rate * 0.9; i++) {
+        const k = Math.floor(at * rate) + i;
+        if (k < data.length) data[k] += (level / p ** 1.3) * Math.sin(w * i) * Math.exp((-i * (2 + p)) / rate) * Math.min(1, i / 60);
+      }
+    }
+  };
+  TUNE.forEach((n, i) => strike(n, 0.5 + i * 0.5, 0.25));
+  strike(36, 0.5, 0.3);
+  strike(43, 2.5, 0.3);
+  const wav = Buffer.alloc(44 + data.length * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + data.length * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(data.length * 2, 40);
+  data.forEach((x, i) => wav.writeInt16LE(Math.round(Math.max(-1, Math.min(1, x)) * 32000), 44 + i * 2));
+  return wav;
+}
+writeFileSync(`${SHOTS}/micro.wav`, tuneWav());
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
+  // Le micro est simulé : il « entend » le petit enregistrement.
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${process.cwd()}/${SHOTS}/micro.wav`],
+});
 let ok = 0;
 const check = async (name, fn) => {
   await fn();
@@ -207,8 +237,9 @@ async function imports() {
   const { page, errors, shot } = await open();
   await check('import : fichier refusé expliqué, fichier MIDI gardé, images, suppression', async () => {
     await page.screenshot({ path: `${SHOTS}/0-image.png` });
+    await page.locator('#open-add').click();
     await page.locator('#add-song').setInputFiles({ name: 'photo.mid', mimeType: 'audio/midi', buffer: Buffer.from('pas un morceau') });
-    await page.locator('#library-message').waitFor();
+    await page.locator('#add-message').waitFor();
     const events = [];
     for (const n of [60, 64, 67, 72]) events.push(0, 0x90, n, 80, 96, 0x80, n, 0);
     events.push(0, 0xff, 0x2f, 0);
@@ -396,6 +427,65 @@ async function speeds() {
     assert.deepEqual(await valid(), []);
   });
   await check('aucune erreur avec les vitesses', async () => assert.deepEqual(errors, []));
+}
+
+async function recordings() {
+  const { page, errors, shot } = await open();
+  const count = async () => Number(/\d+/.exec(await page.locator('#add-count').textContent())[0]);
+  const upload = (name, buffer) => page.locator('#add-audio').setInputFiles({ name, mimeType: 'audio/wav', buffer });
+  await check('enregistrement audio : converti en morceau jouable', async () => {
+    await page.locator('#open-add').click();
+    await shot('36-ajouter');
+    await upload('abime.mp3', Buffer.from('rien'));
+    await page.locator('#add-message', { hasText: 'ne peut pas être lu' }).waitFor();
+    await upload('Ma_musique.wav', tuneWav());
+    await page.locator('#add-convert').waitFor();
+    await shot('37-conversion');
+    await page.locator('#add-done').waitFor({ timeout: 60000 });
+    assert.ok((await count()) >= 9 && (await count()) <= 16, `${await count()} notes au lieu de 10`);
+    await shot('38-notes');
+    await page.locator('#add-preview').click();
+    assert.equal(await page.locator('#add-preview').textContent(), 'Arrêter');
+    await page.locator('#add-create').click();
+    await page.locator('#sheet').waitFor();
+    assert.equal(await page.locator('#sheet-title').textContent(), 'Ma musique');
+    await shot('39-converti');
+    const found = await page.evaluate(() => new Promise((done) => {
+      const r = indexedDB.open('pianote');
+      r.onsuccess = () => { r.result.transaction('morceaux').objectStore('morceaux').getAll().onsuccess = (e) => done([...new Uint8Array(e.target.result[0].midi)]); };
+    }));
+    const heard = new Set(found.filter((_, i) => found[i - 1] === 0x90));
+    for (const n of [...TUNE, 36, 43]) assert.ok(heard.has(n), `note ${n} absente`);
+    await page.locator('[data-home]').click();
+  });
+  await check('annuler une conversion ne crée rien', async () => {
+    const before = await page.locator('.song').count();
+    await page.locator('#open-add').click();
+    await upload('Autre.wav', tuneWav());
+    await page.locator('#add [data-close]').click();
+    await page.waitForTimeout(1500);
+    assert.equal(await page.locator('#add').isVisible(), false);
+    assert.equal(await page.locator('.song').count(), before);
+  });
+  await check('aucune erreur avec les enregistrements', async () => assert.deepEqual(errors, []));
+}
+
+async function microphone() {
+  const { page, errors, shot } = await open();
+  await check('micro : la musique entendue devient un morceau', async () => {
+    await page.locator('#open-add').click();
+    await page.locator('#add-mic').click();
+    await page.locator('#add-record').waitFor();
+    await page.waitForTimeout(5000);
+    await shot('40-micro');
+    await page.locator('#mic-stop').click();
+    await page.locator('#add-done').waitFor({ timeout: 60000 });
+    await page.locator('#add-title').fill('Prise au micro');
+    await page.locator('#add-create').click();
+    await page.locator('#sheet').waitFor();
+    assert.equal(await page.locator('#sheet-title').textContent(), 'Prise au micro');
+  });
+  await check('aucune erreur avec le micro', async () => assert.deepEqual(errors, []));
 }
 
 /** Ajoute des Examens déjà terminés, comme s'ils avaient été joués. */
@@ -683,7 +773,7 @@ async function noMidi() {
 
 try {
   // « node tests/ui.mjs exam » ne lance que ce groupe.
-  const groups = { keyboard, songs, imports, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, noMidi };
+  const groups = { keyboard, songs, imports, recordings, microphone, exercise, longNote, exam, loop, speeds, shelves, trophies, drills, backup, twoProfiles, unplugged, noMidi };
   const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
   const results = await Promise.allSettled(chosen.map((name) => groups[name]()));
   const failed = results.filter((r) => r.status === 'rejected');

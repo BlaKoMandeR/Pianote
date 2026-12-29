@@ -1,4 +1,5 @@
 import './style.css';
+import { AddSong } from './add';
 import { CATEGORIES } from './art';
 import { makeBackup, restoreBackup } from './backup';
 import { fit } from './canvas';
@@ -369,27 +370,19 @@ function renderLibrary(): void {
       : []),
   );
   const cards = entries.map(songCard);
-  const add = document.createElement('label');
-  add.className = 'song add';
-  add.innerHTML =
-    '<span class="art" aria-hidden="true">+</span><strong>Ajouter un morceau</strong><small>Fichier MIDI</small><input id="add-song" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" />';
-  add.querySelector('input')!.onchange = async (e) => {
-    const field = e.target as HTMLInputElement;
-    const file = field.files?.[0];
-    field.value = '';
-    if (!file) return;
-    message('library-message');
-    try {
-      const id = await library.add(file);
-      filter = 'all';
-      renderLibrary();
-      openSheet(id);
-    } catch (error) {
-      message('library-message', error instanceof Error ? error.message : 'Ce morceau n’a pas pu être ajouté.');
-    }
-  };
+  const plus = h('span', { class: 'art' }, '+');
+  plus.setAttribute('aria-hidden', 'true');
+  const add = h('button', { class: 'song add', onclick: () => addSong.open() }, plus, h('strong', {}, 'Ajouter un morceau'), h('small', {}, 'Musique, micro ou fichier MIDI'));
+  add.id = 'open-add';
   el('songs').replaceChildren(...cards, ...(everything ? [add] : []));
 }
+
+const addSong = new AddSong(async (file) => {
+  const id = await library.add(file);
+  filter = 'all';
+  renderLibrary();
+  openSheet(id);
+}, synth);
 
 /** L'écran des statistiques revient là d'où il a été ouvert. */
 function openStats(title: string, content: () => HTMLElement[], from: 'library' | 'sheet' = 'library'): void {

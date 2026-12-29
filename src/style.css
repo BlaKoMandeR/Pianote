@@ -227,3 +227,10 @@ label.row { cursor: pointer; } label.row input { position: absolute; opacity: 0;
 .rules { margin-top: 30px; color: var(--soft); font-size: 14px; line-height: 1.5; max-width: 60em; }
 .sheet-left[hidden] { display: none; }
 .sheet-body:has(.sheet-left[hidden]) { grid-template-columns: minmax(0, 560px); justify-content: center; }
+#add { width: min(520px, 92vw); }
+.choice { min-height: 76px; text-align: left; white-space: normal; font-weight: 600; }
+.choice small { display: block; margin-top: 3px; font-size: 15px; font-weight: 400; color: var(--soft); }
+.center { text-align: center; } .center[hidden] { display: none; }
+.center .primary { height: 52px; padding: 0 28px; margin: 14px auto 6px; }
+.big-time { font-size: 52px; font-weight: 650; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 18px 0 10px; }
+#add h3 { margin: 14px 0 8px; }
