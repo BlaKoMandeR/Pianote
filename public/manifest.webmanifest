@@ -1,0 +1,1 @@
+{ "name": "Pianote", "short_name": "Pianote", "lang": "fr", "start_url": "./", "scope": "./", "display": "fullscreen", "orientation": "landscape", "background_color": "#11151c", "theme_color": "#11151c", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

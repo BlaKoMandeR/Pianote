@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#11151c" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <title>Pianote</title>
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Pianote</h1>
+      <div class="zoom" role="group" aria-label="Zoom du clavier">
+        <button id="zoom-out" class="icon" aria-label="Réduire">−</button>
+        <canvas id="minimap" aria-label="Vue des 88 touches : glisser le cadre pour se déplacer, tirer ses bords pour zoomer"></canvas>
+        <button id="zoom-in" class="icon" aria-label="Agrandir">+</button>
+        <button id="zoom-full" class="text">88 touches</button>
+        <button id="zoom-lock" class="text" aria-pressed="false">Verrouiller</button>
+      </div>
+      <button id="status" class="status"><i></i><span></span></button>
+      <button id="open-settings" class="text">Réglages</button>
+    </header>
+
+    <main>
+      <canvas id="stage"></canvas>
+      <div id="last" class="last" aria-live="off"></div>
+      <div id="hint" class="hint">
+        <p id="hint-text"></p>
+        <button id="connect" class="primary">Connecter le piano</button>
+      </div>
+    </main>
+
+    <dialog id="settings">
+      <div class="head"><h2>Réglages</h2><button class="text" data-close>Fermer</button></div>
+      <label><span>Lettres sur les touches</span><input id="set-letters" type="checkbox" role="switch" /></label>
+      <label><span>Son du clavier à l'écran</span><input id="set-sound" type="checkbox" role="switch" /></label>
+      <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
+      <p class="version">Version 0.1, phase 1</p>
+    </dialog>
+
+    <dialog id="diagnostic">
+      <div class="head">
+        <h2>Diagnostic MIDI</h2>
+        <div><button id="reconnect" class="text">Rechercher le piano</button><button class="text" data-close>Fermer</button></div>
+      </div>
+      <p id="diag-state" class="diag-state"></p>
+      <canvas id="diag-keys" aria-hidden="true"></canvas>
+      <div class="columns">
+        <section>
+          <h3>Dernière touche</h3>
+          <dl id="diag-note"></dl>
+          <h3>Entrées trouvées</h3>
+          <ul id="diag-ports"></ul>
+        </section>
+        <section>
+          <h3>Messages reçus <span id="diag-count"></span></h3>
+          <ol id="diag-log"></ol>
+          <button id="diag-clear" class="text">Effacer la liste</button>
+        </section>
+      </div>
+    </dialog>
+    <div id="rotate">Tourne ton iPad à l'horizontale pour jouer.</div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
