@@ -21,6 +21,17 @@ interface Spark {
   color: string;
 }
 
+/** Note jugée : couleur de la touche, et mot affiché au-dessus. */
+interface Hit {
+  note: number;
+  good: boolean;
+  label: string;
+  born: number;
+  fresh: boolean;
+}
+
+const FLASH_MS = 260;
+const LABEL_MS = 800;
 /** Durée de morceau visible au-dessus du clavier, en secondes. */
 const LOOKAHEAD = 3.4;
 /** Vitesse des traînées sans morceau, en points par seconde. */
@@ -39,12 +50,22 @@ export interface StageActions {
   setView: (view: View) => void;
   /** Un doigt touche la zone des notes. */
   touchNotes: () => void;
+  /** Le défilement au doigt est fini. */
+  settle: () => void;
 }
 
 /** Zone de jeu : notes qui descendent, clavier et effets. */
 export class Stage {
   /** Mains affichées. */
   shows: (hand: Hand) => boolean = () => true;
+  /** Le défilement au doigt est permis. Il ne l'est pas en Examen. */
+  canScrub = true;
+  /** Avancement de chaque note dans un Exercice ou un Examen. */
+  mark: (note: SongNote) => 'good' | 'missed' | null = () => null;
+  /** Les éclats suivent le morceau en Écoute, et les bonnes notes sinon. */
+  autoSparks = true;
+  private hits: Hit[] = [];
+  private scrubbed = false;
   private trails: Trail[] = [];
   private sparks: Spark[] = [];
   private lit = new Set<SongNote>();
@@ -71,6 +92,8 @@ export class Stage {
   reset(): void {
     this.trails = [];
     this.sparks = [];
+    this.hits = [];
+    this.scrubbed = false;
     this.lit.clear();
     this.glide = 0;
     this.longest = Math.max(0, ...(this.player.song?.notes.map((n) => n.end - n.start) ?? []));
@@ -84,6 +107,11 @@ export class Stage {
 
   noteOff(note: number): void {
     for (const t of this.trails) if (t.note === note && t.end === null) t.end = performance.now();
+    this.draw();
+  }
+
+  hit(note: number, good: boolean, label = ''): void {
+    this.hits.push({ note, good, label, born: performance.now(), fresh: true });
     this.draw();
   }
 
@@ -121,14 +149,20 @@ export class Stage {
       this.advanceGlide(elapsed, top);
       this.drawSong(ctx, unit, top, w, tints, now);
     } else this.drawTrails(ctx, unit, top, now);
+    this.updateHits(unit, top, now);
     this.drawSparks(ctx, now);
     ctx.restore();
 
     for (const note of this.pressed.notes()) tints.set(note, TINTS.played);
+    for (const hit of this.hits) {
+      // La couleur du jugement reste tant que la touche est tenue, avec une durée minimale.
+      if (now - hit.born < FLASH_MS || this.pressed.has(hit.note)) tints.set(hit.note, hit.good ? TINTS.good : TINTS.wrong);
+    }
+    this.drawLabels(ctx, unit, top, now);
     this.drawKeys(ctx, tints, ratio, top, w, h);
     this.drawHidden(ctx, w, top, tints);
 
-    if (this.player.playing || this.trails.length || this.sparks.length || this.glide !== 0) this.draw();
+    if (this.player.playing || this.trails.length || this.sparks.length || this.hits.length || this.glide !== 0) this.draw();
   }
 
   private drawGuides(ctx: CanvasRenderingContext2D, unit: number, top: number): void {
@@ -165,11 +199,16 @@ export class Stage {
       if (n.start > time + LOOKAHEAD) break;
       if (n.end <= time || !this.shows(n.hand)) continue;
       const k = keyOf(n.note)!;
-      const tint = tintOf(k, n.hand);
+      const mark = this.mark(n);
+      const tint = mark ? TINTS[mark] : tintOf(k, n.hand);
+      if (mark) {
+        this.drawNote(ctx, n, k, tint, unit, yOf(n.end) + 3, yOf(n.start), top);
+        continue;
+      }
       if (n.start <= time) {
         sounding.add(n);
         tints.set(n.note, tint);
-        if (!this.lit.has(n) && this.player.playing) this.burst(k, unit, top, tint.from, now);
+        if (this.autoSparks && !this.lit.has(n) && this.player.playing) this.burst(k, unit, top, tint.from, now);
       } else if (n.start < next - 0.03 && next === Infinity) next = n.start;
       if (n.start > time && n.start < next + 0.03 && !tints.has(n.note)) {
         tints.set(n.note, n.hand === 'R' ? TINTS.nextRight : TINTS.nextLeft);
@@ -230,6 +269,37 @@ export class Stage {
       ctx.beginPath();
       ctx.roundRect((k.x + k.width / 2 - this.settings.view.start) * unit - width / 2, y1, width, Math.max(6, y2 - y1), Math.min(10, width * 0.24));
       ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private updateHits(unit: number, top: number, now: number): void {
+    this.hits = this.hits.filter((h) => now - h.born < LABEL_MS || this.pressed.has(h.note));
+    // Un nouvel appui remplace le jugement précédent de la même touche.
+    this.hits = this.hits.filter((h, i) => !this.hits.some((o, j) => j > i && o.note === h.note));
+    for (const h of this.hits) {
+      if (h.fresh && h.good) this.burst(keyOf(h.note)!, unit, top, TINTS.good.from, now);
+      h.fresh = false;
+    }
+  }
+
+  private drawLabels(ctx: CanvasRenderingContext2D, unit: number, top: number, now: number): void {
+    ctx.textAlign = 'center';
+    ctx.font = `650 16px ${FONT}`;
+    for (const h of this.hits) {
+      const age = (now - h.born) / LABEL_MS;
+      if (!h.label || age >= 1) continue;
+      const k = keyOf(h.note)!;
+      const half = ctx.measureText(h.label).width / 2 + 11;
+      const x = Math.min(this.canvas.clientWidth - half, Math.max(half, (k.x + k.width / 2 - this.settings.view.start) * unit));
+      const y = top - 44 - (this.calm.matches ? 0 : age * 26);
+      ctx.globalAlpha = Math.min(1, (1 - age) * 2);
+      ctx.fillStyle = 'rgb(16 17 22 / .82)';
+      ctx.beginPath();
+      ctx.roundRect(x - half, y - 19, half * 2, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = h.good ? TINTS.good.from : TINTS.wrong.from;
+      ctx.fillText(h.label, x, y);
     }
     ctx.globalAlpha = 1;
   }
@@ -307,7 +377,16 @@ export class Stage {
     if (this.glide === 0) return;
     this.player.seek(this.player.position + (this.glide * elapsed * LOOKAHEAD) / top);
     this.glide *= Math.exp(-elapsed * 4);
-    if (Math.abs(this.glide) < 12) this.glide = 0;
+    if (Math.abs(this.glide) < 12) {
+      this.glide = 0;
+      this.settle();
+    }
+  }
+
+  private settle(): void {
+    if (!this.scrubbed) return;
+    this.scrubbed = false;
+    this.actions.settle();
   }
 
   /** Sur les touches : chaque doigt joue sa propre note, et rien ne zoome. */
@@ -368,7 +447,7 @@ export class Stage {
       zoom = null;
       if (fingers.size === 2) {
         if (!this.settings.locked) zoom = { view: this.settings.view, at: spread() };
-      } else if (this.player.song) {
+      } else if (this.player.song && this.canScrub) {
         drag = { y: p.y, from: this.player.position, moved: false, speed: 0, at: e.timeStamp };
       }
     });
@@ -383,6 +462,7 @@ export class Stage {
       if (!drag.moved) {
         if (Math.abs(p.y - drag.y) < DRAG_START) return;
         this.player.pause();
+        this.scrubbed = true;
         drag = { ...drag, moved: true, y: p.y, from: this.player.position };
       }
       const dt = Math.max(1, e.timeStamp - drag.at) / 1000;
@@ -400,6 +480,7 @@ export class Stage {
       }
       drag = null;
       zoom = null;
+      if (fingers.size === 0 && this.glide === 0) this.settle();
     };
     this.canvas.addEventListener('pointerup', end);
     this.canvas.addEventListener('pointercancel', end);

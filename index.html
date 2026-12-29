@@ -54,14 +54,17 @@
             <label>Artiste<input id="edit-artist" type="text" autocomplete="off" /></label>
             <label>Catégorie<select id="edit-category"></select></label>
           </div>
-          <h3>Mains affichées</h3>
-          <div id="seg-hands" class="glass seg" role="radiogroup" aria-label="Mains affichées"></div>
-          <h3>Pianote joue</h3>
-          <div id="seg-sound" class="glass seg" role="radiogroup" aria-label="Pianote joue"></div>
+          <h3>Mains à jouer</h3>
+          <div id="seg-hands" class="glass seg" role="radiogroup" aria-label="Mains à jouer"></div>
           <h3>Vitesse, en %</h3>
           <div id="seg-speed" class="glass seg" role="radiogroup" aria-label="Vitesse, en pourcentage"></div>
           <p id="hands-note" class="hands-note" hidden><span>Mains séparées par estimation.</span> <button id="swap-hands" class="link">Inverser les mains</button></p>
-          <button id="start" class="primary">Commencer</button>
+          <p id="sheet-best" class="info"></p>
+          <div class="modes">
+            <button id="start-exercise" class="primary">Exercice<small>Le morceau t'attend</small></button>
+            <button id="start-exam" class="primary exam">Examen<small>Sans attendre, avec un score</small></button>
+          </div>
+          <button id="start-listen" class="link">Écouter le morceau</button>
           <p id="sheet-message" class="message" role="alert" hidden></p>
         </div>
       </div>
@@ -89,15 +92,31 @@
         <button id="zoom-lock" aria-pressed="false">Verrouiller</button>
       </div>
       <div id="last" class="last"></div>
+      <div id="notice" class="glass notice" role="status" hidden><p id="notice-text"></p><div id="notice-actions"></div></div>
+      <div id="countdown" class="countdown" role="status" hidden></div>
       <div id="hint" class="hint">
         <p id="hint-text"></p>
         <button id="connect" class="primary">Connecter le piano</button>
       </div>
     </section>
 
+    <dialog id="result">
+      <p id="result-mode" class="soft"></p>
+      <h2 id="result-title"></h2>
+      <p id="result-text"></p>
+      <dl id="result-details"></dl>
+      <h3 id="result-measures-title"></h3>
+      <div id="result-measures" class="measures"></div>
+      <div class="modes">
+        <button id="result-again" class="primary">Recommencer</button>
+        <button id="result-leave" class="primary exam">Retour au morceau</button>
+      </div>
+    </dialog>
+
     <dialog id="settings">
       <div class="head"><h2>Réglages</h2><button class="link" data-close>Fermer</button></div>
       <label><span>Lettres sur les touches et les notes</span><input id="set-letters" type="checkbox" role="switch" /></label>
+      <label><span>Tolérance du jeu</span><select id="set-tolerance"><option value="stricte">Stricte</option><option value="normale">Normale</option><option value="souple">Souple</option></select></label>
       <label><span>Éclats lumineux</span><input id="set-effects" type="checkbox" role="switch" /></label>
       <label><span>Son du clavier à l'écran</span><input id="set-sound" type="checkbox" role="switch" /></label>
       <label><span>Volume de Pianote</span><input id="set-volume" type="range" min="0" max="100" /></label>
@@ -105,7 +124,7 @@
       <label><span>Assombrir le fond</span><input id="set-dim" type="range" min="0" max="90" /></label>
       <label><span>Flouter le fond</span><input id="set-blur" type="range" min="0" max="30" /></label>
       <button id="open-diagnostic" class="row">Diagnostic MIDI</button>
-      <p class="version">Version 0.2, phase 2</p>
+      <p class="version">Version 0.3, phase 3</p>
     </dialog>
 
     <dialog id="diagnostic">

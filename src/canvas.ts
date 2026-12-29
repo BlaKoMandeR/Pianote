@@ -16,6 +16,9 @@ export const TINTS = {
   left: { from: '#c9b2ff', to: '#a583f5', ink: '#1e0f45' },
   leftBlack: { from: '#9f7cf0', to: '#7a52d6', ink: '#ffffff' },
   played: { from: '#8cc4ff', to: '#4a9dff', ink: '#06224a' },
+  good: { from: '#7df0c0', to: '#3ddc97', ink: '#06301f' },
+  wrong: { from: '#ff9a92', to: '#ff5b50', ink: '#3d0905' },
+  missed: { from: '#6a6d79', to: '#4d505b', ink: '#d6d8df' },
   nextRight: { from: '#ffe9c2', to: '#ffd88f', ink: '#5b4212' },
   nextLeft: { from: '#ece3ff', to: '#d5c4ff', ink: '#3f2b78' },
 } satisfies Record<string, Tint>;

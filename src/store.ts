@@ -12,23 +12,44 @@ export interface StoredSong {
 }
 
 const NAME = 'pianote';
-const STORE = 'morceaux';
+const SONGS = 'morceaux';
+const ATTEMPTS = 'essais';
+
+/** Un Examen terminé. Rien n'est jamais effacé, pour les statistiques et les trophées à venir. */
+export interface Attempt {
+  song: string;
+  hands: 'L' | 'R' | 'both';
+  speed: number;
+  score: number;
+  accuracy: number;
+  counts: Record<string, number>;
+  missed: number;
+  wrong: number;
+  total: number;
+  tolerance: string;
+  source: 'piano' | 'touch';
+  date: string;
+}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'id' });
+    const request = indexedDB.open(NAME, 2);
+    request.onupgradeneeded = () => {
+      const has = request.result.objectStoreNames;
+      if (!has.contains(SONGS)) request.result.createObjectStore(SONGS, { keyPath: 'id' });
+      if (!has.contains(ATTEMPTS)) request.result.createObjectStore(ATTEMPTS, { autoIncrement: true });
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-async function run<T>(mode: IDBTransactionMode, action: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(store: string, mode: IDBTransactionMode, action: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction(STORE, mode);
-      const request = action(transaction.objectStore(STORE));
+      const transaction = db.transaction(store, mode);
+      const request = action(transaction.objectStore(store));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
@@ -37,9 +58,11 @@ async function run<T>(mode: IDBTransactionMode, action: (s: IDBObjectStore) => I
   }
 }
 
-export const allSongs = () => run<StoredSong[]>('readonly', (s) => s.getAll());
-export const saveSong = (song: StoredSong) => run('readwrite', (s) => s.put(song));
-export const deleteSong = (id: string) => run('readwrite', (s) => s.delete(id));
+export const allSongs = () => run<StoredSong[]>(SONGS, 'readonly', (s) => s.getAll());
+export const saveSong = (song: StoredSong) => run(SONGS, 'readwrite', (s) => s.put(song));
+export const deleteSong = (id: string) => run(SONGS, 'readwrite', (s) => s.delete(id));
+export const allAttempts = () => run<Attempt[]>(ATTEMPTS, 'readonly', (s) => s.getAll());
+export const saveAttempt = (attempt: Attempt) => run(ATTEMPTS, 'readwrite', (s) => s.add(attempt));
 
 const MAX_SIDE = 2000;
 

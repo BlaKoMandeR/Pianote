@@ -1,3 +1,4 @@
+import type { Tolerance } from './judge';
 import { FULL_VIEW, normalize, type View } from './view';
 
 export interface Settings {
@@ -11,6 +12,7 @@ export interface Settings {
   dim: number;
   /** Flou du fond, en points. */
   blur: number;
+  tolerance: Tolerance;
   view: View;
 }
 
@@ -24,6 +26,7 @@ const DEFAULTS: Settings = {
   showBackground: true,
   dim: 60,
   blur: 6,
+  tolerance: 'normale',
   view: FULL_VIEW,
 };
 

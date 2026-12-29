@@ -66,7 +66,7 @@ async function keyboard() {
     await page.waitForTimeout(500);
     await shot('2-accord');
     await page.locator('#game [data-status]').click();
-    assert.match(await page.locator('#diag-count').textContent(), /^3, 3 doublons/);
+    await page.locator('#diag-count', { hasText: /^3, 3 doublons/ }).waitFor();
     await send('e', 0xb0, 64, 127);
     await shot('3-diagnostic');
     await page.locator('#diagnostic [data-close]').click();
@@ -163,7 +163,7 @@ async function songs() {
   await check('morceau : fiche, choix des mains, notes qui descendent', async () => {
     await page.locator('[data-song="hymne-a-la-joie"]').click();
     await shot('6-fiche');
-    await page.locator('#start').click();
+    await page.locator('#start-listen').click();
     await page.waitForTimeout(5200);
     await shot('7-jeu');
     const m = async () => Number((await page.locator('#measure').textContent()).split(' ')[1]);
@@ -189,13 +189,11 @@ async function songs() {
     await page.locator('#leave').click();
     assert.equal(await page.locator('#seg-speed [aria-checked="true"]').textContent(), '50');
     await page.locator('#seg-hands [data-value="R"]').click();
-    await page.locator('#seg-sound [data-value="other"]').click();
-    await page.locator('#start').click();
+    await page.locator('#start-listen').click();
     await page.waitForTimeout(3500);
     await shot('8-main-droite');
     await page.locator('#leave').click();
     await page.locator('#seg-hands [data-value="both"]').click();
-    assert.equal(await page.locator('#seg-sound [aria-checked="true"]').textContent(), 'Tout');
     await page.locator('[data-home]').click();
   });
   await check('aucune erreur dans les morceaux', async () => assert.deepEqual(errors, []));
@@ -230,6 +228,118 @@ async function imports() {
   await check('aucune erreur dans l’import', async () => assert.deepEqual(errors, []));
 }
 
+/** Un petit morceau de quatre notes, une toutes les demi-secondes. */
+async function addSmallSong(page) {
+  const events = [];
+  for (const n of [60, 64, 67, 72]) events.push(0, 0x90, n, 80, 96, 0x80, n, 0);
+  events.push(0, 0xff, 0x2f, 0);
+  const buffer = Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from('MTrk'), 0, 0, 0, events.length, ...events]);
+  await page.locator('#add-song').setInputFiles({ name: 'Petit.mid', mimeType: 'audio/midi', buffer });
+  await page.locator('#sheet').waitFor();
+}
+
+async function exercise() {
+  const { page, errors, shot, send, touch } = await open();
+  const key = async (n) => { await send('e', 0x90, n, 80); await send('e', 0x80, n, 0); };
+  const title = () => page.locator('#result-title').textContent();
+  await check('exercice : attend, refuse la fausse note, avance avec la bonne, petit bilan', async () => {
+    await addSmallSong(page);
+    await page.locator('#start-exercise').click();
+    await page.waitForTimeout(3600);
+    await send('e', 0x90, 61, 80);
+    await shot('10-fausse-note');
+    await send('e', 0x80, 61, 0);
+    for (const n of [60, 64, 67]) { await key(n); await page.waitForTimeout(650); }
+    await shot('11-exercice');
+    // Le doigt revient en arrière : le morceau attend de nouveau une note, sans bouton.
+    await touch('touchStart', [[600, 480]]);
+    for (let y = 450; y >= 60; y -= 30) await touch('touchMove', [[600, y]]);
+    await touch('touchEnd', []);
+    await page.waitForTimeout(1500);
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause');
+    for (const n of [60, 64, 67, 72]) { await key(n); await page.waitForTimeout(650); }
+    await page.locator('#result').waitFor();
+    assert.equal(await title(), 'À retravailler');
+    assert.match(await page.locator('#result-measures').textContent(), /Mesure 11 fausse note$/);
+    await shot('12-bilan');
+    await page.locator('#result-measures button').click();
+    assert.equal(await page.locator('#result').isVisible(), false);
+    await page.waitForTimeout(100);
+    for (const n of [60, 64, 67, 72]) { await key(n); await page.waitForTimeout(650); }
+    await page.locator('#result').waitFor();
+    assert.equal(await title(), 'Aucune fausse note');
+  });
+  await check('aucune erreur en exercice', async () => assert.deepEqual(errors, []));
+}
+
+async function exam() {
+  const { page, errors, shot, send } = await open();
+  await check('examen : juge le rythme, note et garde le résultat', async () => {
+    await addSmallSong(page);
+    // Joue 60, 64 et 67 au bon moment, puis une fausse note à la place de 72.
+    await page.evaluate(() => {
+      document.querySelector('#start-exam').addEventListener('click', () => {
+        [60, 64, 67, 71].forEach((n, i) => setTimeout(() => {
+          window.sim.send('e', 0x90, n, 80);
+          setTimeout(() => window.sim.send('e', 0x80, n, 0), 200);
+        }, 2500 + i * 500));
+      });
+    });
+    await page.locator('#start-exam').click();
+    assert.equal(await page.locator('#speed').isDisabled(), true);
+    await page.waitForTimeout(3250);
+    await shot('13-examen');
+    await page.locator('#result').waitFor();
+    const text = await page.locator('#result').innerText();
+    assert.match(text, /Manquées\s*1\s*Fausses notes\s*1/);
+    const score = Number(/(\d+) %,/.exec(text)[1]);
+    assert.ok(score >= 36 && score <= 60, text);
+    await shot('14-resultat');
+    await page.locator('#result-leave').click();
+    assert.match(await page.locator('#sheet-best').textContent(), new RegExp(`${score} %`));
+    await page.reload();
+    await page.locator('.song', { hasText: 'Petit' }).click();
+    assert.match(await page.locator('#sheet-best').textContent(), new RegExp(`${score} %`));
+  });
+  await check('aucune erreur en examen', async () => assert.deepEqual(errors, []));
+}
+
+async function unplugged() {
+  const { page, errors, shot, status } = await open();
+  const playing = async () => (await page.locator('#play').getAttribute('aria-label')) === 'Pause';
+  const act = (name) => page.locator('#notice button', { hasText: name }).click();
+  await check('piano débranché : pause, choix, décompte, reprise sans note manquée', async () => {
+    await addSmallSong(page);
+    await page.locator('#start-exam').click();
+    await page.waitForTimeout(2700);
+    await page.evaluate(() => window.sim.unplug());
+    assert.equal(await playing(), false);
+    await shot('15-debranche');
+    await page.locator('#play').click();
+    assert.equal(await playing(), false);
+    await page.evaluate(() => window.sim.plug());
+    await act('Reprendre avec le piano');
+    await page.waitForTimeout(500);
+    await shot('16-decompte');
+    // Nouvelle coupure pendant le décompte : il est annulé.
+    await page.evaluate(() => window.sim.unplug());
+    await page.waitForTimeout(3500);
+    assert.equal(await playing(), false);
+    await act('Continuer en tactile');
+    assert.equal(await status(), 'Tactile');
+    await page.waitForTimeout(3000);
+    assert.equal(await playing(), true);
+    await page.evaluate(() => window.sim.plug());
+    assert.equal(await status(), 'Tactile');
+    assert.equal(await playing(), true);
+    await act('Rester en tactile');
+    await page.locator('#result').waitFor();
+    // La première note était en cours pendant la coupure : elle ne compte pas.
+    assert.match(await page.locator('#result').innerText(), /Manquées\s*3/);
+  });
+  await check('aucune erreur au débranchement', async () => assert.deepEqual(errors, []));
+}
+
 async function noMidi() {
   const safari = await browser.newContext({ viewport: { width: 1194, height: 790 } });
   await safari.addInitScript(() => { Navigator.prototype.requestMIDIAccess = undefined; });
@@ -240,7 +350,10 @@ async function noMidi() {
 }
 
 try {
-  const results = await Promise.allSettled([keyboard(), songs(), imports(), noMidi()]);
+  // « node tests/ui.mjs exam » ne lance que ce groupe.
+  const groups = { keyboard, songs, imports, exercise, exam, unplugged, noMidi };
+  const chosen = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(groups);
+  const results = await Promise.allSettled(chosen.map((name) => groups[name]()));;
   const failed = results.filter((r) => r.status === 'rejected');
   failed.forEach((f) => console.error('✗', String(f.reason.stack).slice(0, 900)));
   if (failed.length) process.exitCode = 1;

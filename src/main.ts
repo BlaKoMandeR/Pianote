@@ -3,6 +3,7 @@ import { CATEGORIES } from './art';
 import { fit } from './canvas';
 import { Diagnostic } from './diagnostic';
 import { PressedKeys } from './keys-state';
+import { Exam, Exercise, QUALITY_LABEL, VALIDATION_SCORE, levelOf, type ExamResult, type Quality, type Tolerance } from './judge';
 import { Library, type Entry } from './library';
 import { MidiInput, type MidiState, type Received } from './midi';
 import { Minimap } from './minimap';
@@ -11,6 +12,7 @@ import { LEAD_IN, Player } from './player';
 import { loadSettings, saveSettings } from './settings';
 import { measureAt, type Hand } from './song';
 import { Stage } from './stage';
+import { allAttempts, saveAttempt, type Attempt } from './store';
 import { Synth } from './synth';
 import { FULL_VIEW, isFull, MIN_SIZE, viewFor, zoom, type View } from './view';
 
@@ -27,8 +29,31 @@ const each = (selector: string, action: (e: HTMLElement) => void) =>
   document.querySelectorAll<HTMLElement>(selector).forEach(action);
 
 type HandChoice = 'L' | 'R' | 'both';
-type SoundChoice = 'all' | 'other' | 'none';
-const choice: { hands: HandChoice; sound: SoundChoice; speed: number } = { hands: 'both', sound: 'all', speed: 100 };
+type Mode = 'listen' | 'exercise' | 'exam';
+type Source = 'piano' | 'touch';
+const HANDS: Record<HandChoice, string> = { L: 'main gauche', R: 'main droite', both: 'deux mains' };
+const COUNTDOWN = ['3', '2', '1', 'GO !'];
+const COUNTDOWN_MS = 900;
+/** Notes à ne pas compter avant une coupure : elle peut être détectée avec un peu de retard. */
+const LOST_SECONDS = 2.5;
+const choice: { hands: HandChoice; speed: number } = { hands: 'both', speed: 100 };
+
+/** Partie en cours. L'instrument ne change que si l'utilisateur le demande. */
+interface Game {
+  mode: Mode;
+  hands: HandChoice;
+  exercise: Exercise | null;
+  exam: Exam | null;
+  tolerance: Tolerance;
+  source: Source;
+  /** Le piano a disparu : le jeu attend un choix. */
+  lost: boolean;
+  /** Le passage au tactile a été refusé ou déjà proposé. */
+  touchOffered: boolean;
+  finished: boolean;
+}
+let game: Game | null = null;
+let attempts: Attempt[] = [];
 
 const settings = loadSettings();
 const pressed = new PressedKeys();
@@ -42,13 +67,16 @@ const stage = new Stage(canvas('stage'), pressed, settings, player, {
     if (settings.touchSound) synth.play(note, TOUCH_VELOCITY);
     pressed.press(note, `doigt-${id}`, TOUCH_VELOCITY);
     keyDown(note);
+    judge(note, 'touch');
   },
   keyUp(note, id) {
     if (pressed.release(note, `doigt-${id}`)) keyUp(note);
+    if (game?.source === 'touch') game.exercise?.release(note);
     synth.release(note);
   },
   setView,
   touchNotes: showZoom,
+  settle: settleExercise,
 });
 const minimap = new Minimap(canvas('minimap'), pressed, settings, (view) => {
   showZoom();
@@ -93,7 +121,11 @@ function onMidi(m: Received): void {
     if (e.type === 'on') {
       pressed.press(e.note, PIANO, e.velocity);
       keyDown(e.note);
-    } else if (pressed.release(e.note, PIANO)) keyUp(e.note);
+      judge(e.note, 'piano');
+    } else {
+      if (pressed.release(e.note, PIANO)) keyUp(e.note);
+      if (game?.source === 'piano') game.exercise?.release(e.note);
+    }
   }
   diagnostic.receive(m);
 }
@@ -130,11 +162,14 @@ function refreshStatus(): void {
     chip.dataset.tone = s.tone;
     chip.querySelector('span')!.textContent = s.short;
   });
+  const touching = game && game.mode !== 'listen' && game.source === 'touch';
+  if (touching) el('game').querySelector('[data-status] span')!.textContent = 'Tactile';
   el('hint-text').textContent = s.long();
   button('connect').hidden = !s.action;
   button('connect').textContent = s.action ?? '';
   el('hint').hidden = !!player.song || midi.state === 'live' || hasPlayed;
   if (diagnostic.dialog.open) diagnostic.draw();
+  watchPiano();
 }
 
 // --- Écrans -----------------------------------------------------------------
@@ -241,13 +276,31 @@ async function changeCurrent(action: (id: string) => Promise<void>): Promise<voi
   }
 }
 
-function startSong(): void {
+function startSong(mode: Mode, from?: number): void {
   if (!current) return;
   const { song, background } = current;
+  const { hands } = choice;
+  const mine = (hand: Hand) => hands === 'both' || hand === hands;
+  const toPlay = song.notes.filter((n) => mine(n.hand));
+  if (toPlay.length === 0) return message('sheet-message', `Ce morceau n’a aucune note pour la ${HANDS[hands]}.`);
+  message('sheet-message');
+  stopCountdown();
+  hideNotice();
+  const exercise = mode === 'exercise' ? new Exercise(song, toPlay, settings.tolerance) : null;
+  const exam = mode === 'exam' ? new Exam(song, toPlay, settings.tolerance) : null;
+  game = { mode, hands, exercise, exam, tolerance: settings.tolerance, source: pianoHere() ? 'piano' : 'touch', lost: false, touchOffered: false, finished: false };
   player.load(song);
-  player.audible = (hand) =>
-    choice.sound === 'all' || (choice.sound === 'other' && choice.hands !== 'both' && hand !== choice.hands);
-  stage.shows = (hand: Hand) => choice.hands === 'both' || hand === choice.hands;
+  // En Écoute, Pianote joue tout. Sinon, il joue la main que l'utilisateur ne travaille pas.
+  player.audible = (hand) => mode === 'listen' || !mine(hand);
+  stage.shows = mine;
+  stage.canScrub = mode !== 'exam';
+  stage.autoSparks = mode === 'listen';
+  stage.mark = (n) => {
+    if (exercise) return exercise.isDone(n) ? 'good' : null;
+    const result = exam?.resultOf(n);
+    if (!result || result === 'excused') return null;
+    return result === 'missed' ? 'missed' : 'good';
+  };
   paint(el('backdrop').firstElementChild as HTMLElement, background);
   el('timeline').setAttribute('aria-valuemax', String(song.measures.length));
   el('measures').textContent = String(song.measures.length);
@@ -259,10 +312,15 @@ function startSong(): void {
       setView(viewFor(keyOf(Math.min(...notes))!.x, last.x + last.width));
     }
   }
+  if (exercise) {
+    if (from !== undefined) player.seek(exercise.goTo(from));
+    player.barrier = exercise.barrier;
+  }
   player.play();
 }
 
 function openFree(): void {
+  game = null;
   player.pause();
   player.song = null;
   synth.unlock();
@@ -272,6 +330,9 @@ function openFree(): void {
 function enterGame(withSong: boolean): void {
   el('backdrop').hidden = !withSong || !settings.showBackground;
   for (const id of ['play', 'timeline', 'speed-pill']) el(id).hidden = !withSong;
+  el<HTMLSelectElement>('speed').disabled = game?.mode === 'exam';
+  el('timeline').setAttribute('aria-disabled', String(game?.mode === 'exam'));
+  void keepAwake();
   el('free-title').hidden = withSong;
   show('game');
   stage.reset();
@@ -283,7 +344,12 @@ function enterGame(withSong: boolean): void {
 }
 
 function leaveGame(): void {
+  stopCountdown();
+  hideNotice();
+  game = null;
   player.pause();
+  void wakeLock?.release().catch(() => {});
+  wakeLock = null;
   synth.stopAll();
   const hadSong = !!player.song;
   player.song = null;
@@ -347,25 +413,268 @@ function requestTimeline(): void {
 function bindTimeline(): void {
   const bar = el('timeline');
   let finger: number | null = null;
+  const locked = () => game?.mode === 'exam';
   const seek = (e: PointerEvent) => {
     const r = canvas('ticks').getBoundingClientRect();
     const part = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     player.seek(part === 0 ? -LEAD_IN : part * player.song!.duration);
   };
   bar.addEventListener('pointerdown', (e) => {
+    if (locked()) return;
+    // En Exercice, le morceau reprendra sur la note la plus proche, au relâchement.
+    if (game?.mode === 'exercise') player.pause();
     finger = e.pointerId;
     bar.setPointerCapture(finger);
     seek(e);
   });
   bar.addEventListener('pointermove', (e) => e.pointerId === finger && seek(e));
-  for (const type of ['pointerup', 'pointercancel'] as const) bar.addEventListener(type, () => (finger = null));
+  for (const type of ['pointerup', 'pointercancel'] as const) {
+    bar.addEventListener(type, () => {
+      if (finger === null) return;
+      finger = null;
+      settleExercise();
+    });
+  }
   bar.addEventListener('keydown', (e) => {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     const { song } = player;
-    if (!step || !song) return;
+    if (!step || !song || locked()) return;
     const m = measureAt(song, player.position) - 1 + step;
     player.seek(song.measures[Math.min(song.measures.length - 1, Math.max(0, m))]!);
+    settleExercise();
   });
+}
+
+// --- Exercice et Examen ------------------------------------------------------
+
+const pianoHere = () => midi.state === 'detected' || midi.state === 'live';
+
+/** Compare une touche jouée au morceau. Seul l'instrument choisi pour la partie compte. */
+function judge(note: number, from: Source): void {
+  if (!game || game.mode === 'listen' || game.finished) return;
+  if (from !== game.source) {
+    if (from === 'touch' && player.playing && !game.touchOffered) offerTouch();
+    return;
+  }
+  if (!player.playing) return;
+  const { position, speed } = player;
+  if (game.exercise) {
+    const result = game.exercise.press(note, position, speed, performance.now());
+    if (result !== 'ignored') stage.hit(note, result === 'good');
+    player.barrier = game.exercise.barrier;
+  } else if (game.exam) {
+    const result = game.exam.press(note, position, speed);
+    if (result === 'wrong') stage.hit(note, false);
+    else stage.hit(note, true, QUALITY_LABEL[result]);
+  }
+}
+
+player.onTick = () => {
+  if (!game) return;
+  game.exam?.update(player.position, player.speed);
+  if (game.exercise) {
+    for (const note of game.exercise.update(player.position, player.speed, performance.now())) stage.hit(note, true);
+    player.barrier = game.exercise.barrier;
+  }
+};
+
+/** Après un défilement, l'Exercice se cale sur la note la plus proche et l'attend. */
+function settleExercise(): void {
+  if (!game?.exercise || game.finished) return;
+  stopCountdown();
+  player.pause();
+  player.seek(game.exercise.goTo(player.position));
+  player.barrier = game.exercise.barrier;
+  if (!game.lost) player.play();
+}
+
+function pauseGame(seconds?: number): void {
+  stopCountdown();
+  if (player.playing) game?.exam?.excuse(player.position, player.speed, seconds);
+  player.pause();
+}
+
+function togglePlay(): void {
+  if (game?.lost) return;
+  if (player.playing) return pauseGame();
+  if (countdownTimer) return stopCountdown();
+  if (game?.exam && player.ended) return finishGame();
+  // En Examen, le décompte laisse le temps de replacer les mains.
+  if (game?.exam) return countdown();
+  player.play();
+}
+
+let countdownTimer = 0;
+function stopCountdown(): void {
+  window.clearTimeout(countdownTimer);
+  countdownTimer = 0;
+  el('countdown').hidden = true;
+}
+
+/** 3, 2, 1, GO ! Le morceau repart exactement où il s'était arrêté. */
+function countdown(step = 0): void {
+  if (step === 0) stopCountdown();
+  const label = COUNTDOWN[step];
+  el('countdown').textContent = label ?? '';
+  el('countdown').hidden = !label;
+  if (step === COUNTDOWN.length - 1) player.play();
+  countdownTimer = label ? window.setTimeout(() => countdown(step + 1), COUNTDOWN_MS) : 0;
+}
+
+function notice(text: string, actions: [string, () => void][]): void {
+  el('notice-text').textContent = text;
+  el('notice-actions').replaceChildren(
+    ...actions.map(([label, action]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => {
+        hideNotice();
+        action();
+      };
+      return b;
+    }),
+  );
+  el('notice').hidden = false;
+}
+
+function hideNotice(): void {
+  el('notice').hidden = true;
+}
+
+function resumeWith(source: Source): void {
+  if (!game) return;
+  game.source = source;
+  game.lost = false;
+  game.exercise?.releaseAll();
+  refreshStatus();
+  countdown();
+}
+
+function offerTouch(): void {
+  game!.touchOffered = true;
+  notice('Pianote écoute ton piano pour cette partie. Les touches de l’écran ne comptent pas.', [
+    ['Garder le piano', () => {}],
+    ['Passer au tactile', () => {
+      pauseGame();
+      resumeWith('touch');
+    }],
+  ]);
+}
+
+let pianoWasHere = false;
+/** Réagit au piano débranché ou rebranché, sans jamais changer d'instrument tout seul. */
+function watchPiano(): void {
+  const here = pianoHere();
+  if (here === pianoWasHere) return;
+  pianoWasHere = here;
+  if (!game || game.mode === 'listen' || game.finished) return;
+  if (!here && game.source === 'piano') {
+    pauseGame(LOST_SECONDS);
+    game.lost = true;
+    game.exercise?.releaseAll();
+    notice('La connexion avec le piano est perdue. Ta partie est en pause. Rebranche le piano, ou continue sur l’écran.', [
+      ['Continuer en tactile', () => resumeWith('touch')],
+    ]);
+  } else if (here && game.lost) {
+    notice('Le piano est de nouveau là.', [
+      ['Reprendre avec le piano', () => resumeWith('piano')],
+      ['Continuer en tactile', () => resumeWith('touch')],
+    ]);
+  } else if (here) {
+    notice('Le piano est disponible.', [
+      ['Jouer avec le piano', () => {
+        pauseGame();
+        resumeWith('piano');
+      }],
+      ['Rester en tactile', () => {}],
+    ]);
+  } else hideNotice();
+}
+
+player.onEnd = finishGame;
+function finishGame(): void {
+  if (!game || !current || game.mode === 'listen' || game.finished) return;
+  game.finished = true;
+  hideNotice();
+  if (game.exam) showExam(game.exam.finish(), game, current);
+  else showExercise(game.exercise!.errors);
+  el<HTMLDialogElement>('result').showModal();
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+
+function showMeasures(errors: Map<number, number>, word: [string, string], open: ((measure: number) => void) | null): void {
+  el('result-measures').replaceChildren(
+    ...[...errors].sort((a, b) => a[0] - b[0]).map(([measure, count]) => {
+      const item = document.createElement(open ? 'button' : 'span');
+      const detail = document.createElement('small');
+      detail.textContent = plural(count, ...word);
+      item.append(`Mesure ${measure}`, detail);
+      if (open) item.onclick = () => open(measure);
+      return item;
+    }),
+  );
+}
+
+function showExercise(errors: Map<number, number>): void {
+  el('result-mode').textContent = 'Exercice terminé';
+  el('result-title').textContent = errors.size ? 'À retravailler' : 'Aucune fausse note';
+  el('result-text').textContent = errors.size ? 'Touche une mesure pour la rejouer.' : 'Tu as joué tout le passage sans te tromper.';
+  el('result-details').replaceChildren();
+  el('result-measures-title').textContent = '';
+  showMeasures(errors, ['fausse note', 'fausses notes'], (measure) => {
+    el<HTMLDialogElement>('result').close();
+    startSong('exercise', current!.song.measures[measure - 1]);
+  });
+}
+
+function showExam(r: ExamResult, g: Game, entry: Entry): void {
+  const speed = choice.speed;
+  const before = attempts.filter((a) => a.song === entry.id && a.hands === g.hands && a.speed === speed);
+  const best = Math.max(-1, ...before.map((a) => a.score));
+  el('result-mode').textContent = `Examen, ${HANDS[g.hands]} à ${speed} %`;
+  el('result-title').textContent = `${r.score} %, ${levelOf(r.score)}`;
+  el('result-text').textContent = [
+    r.score >= VALIDATION_SCORE ? `Vitesse ${speed} % validée.` : `Il faut ${VALIDATION_SCORE} % pour valider cette vitesse.`,
+    best >= 0 && r.score > best ? `Nouveau record, l’ancien était de ${best} %.` : '',
+    best >= 0 && r.score <= best ? `Ton record est de ${best} %.` : '',
+  ].filter(Boolean).join(' ');
+  const rows: [string, string][] = [
+    ...(Object.keys(QUALITY_LABEL) as Quality[]).map((q): [string, string] => [QUALITY_LABEL[q], String(r.counts[q])]),
+    ['Manquées', String(r.missed)],
+    ['Fausses notes', String(r.wrong)],
+    ['Justesse', `${r.accuracy} %`],
+  ];
+  el('result-details').replaceChildren(
+    ...rows.flatMap(([name, value]) => {
+      const dt = document.createElement('dt');
+      const dd = document.createElement('dd');
+      dt.textContent = name;
+      dd.textContent = value;
+      return [dt, dd];
+    }),
+  );
+  el('result-measures-title').textContent = r.errors.size ? 'Mesures à retravailler' : '';
+  showMeasures(r.errors, ['erreur', 'erreurs'], null);
+  const { score, accuracy, counts, missed, wrong, total } = r;
+  const attempt: Attempt = {
+    song: entry.id, hands: g.hands, speed, score, accuracy, counts, missed, wrong, total,
+    tolerance: g.tolerance, source: g.source, date: new Date().toISOString(),
+  };
+  attempts.push(attempt);
+  saveAttempt(attempt).catch(() => {
+    el('result-text').textContent += ' Ce résultat n’a pas pu être enregistré sur l’iPad.';
+  });
+}
+
+let wakeLock: WakeLockSentinel | null = null;
+/** Empêche l'iPad de se mettre en veille : jouer sur le piano ne touche pas l'écran. */
+async function keepAwake(): Promise<void> {
+  try {
+    wakeLock = (await navigator.wakeLock?.request('screen')) ?? null;
+  } catch {
+    // Refusé par l'iPad, par exemple en économie d'énergie : le jeu continue.
+  }
 }
 
 // --- Choix et réglages ------------------------------------------------------
@@ -387,12 +696,13 @@ function segmented<T extends string | number>(id: string, options: [T, string][]
 }
 
 function refreshChoices(): void {
-  // « L'autre main » n'a de sens que si une seule main est affichée.
-  if (choice.hands === 'both' && choice.sound === 'other') choice.sound = 'all';
-  for (const [id, value] of [['seg-hands', choice.hands], ['seg-sound', choice.sound], ['seg-speed', choice.speed]] as const) {
+  for (const [id, value] of [['seg-hands', choice.hands], ['seg-speed', choice.speed]] as const) {
     el(id).querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.value === String(value))));
   }
-  el('seg-sound').querySelector<HTMLButtonElement>('[data-value="other"]')!.disabled = choice.hands === 'both';
+  const scores = attempts.filter((a) => a.song === current?.id && a.hands === choice.hands && a.speed === choice.speed).map((a) => a.score);
+  el('sheet-best').textContent = scores.length
+    ? `Meilleur Examen, ${HANDS[choice.hands]} à ${choice.speed} % : ${Math.max(...scores)} %`
+    : `Pas encore d’Examen, ${HANDS[choice.hands]} à ${choice.speed} %.`;
   el<HTMLSelectElement>('speed').value = String(choice.speed);
 }
 
@@ -425,6 +735,7 @@ function applySettings(): void {
   input('set-effects').checked = settings.effects;
   input('set-sound').checked = settings.touchSound;
   input('set-background').checked = settings.showBackground;
+  el<HTMLSelectElement>('set-tolerance').value = settings.tolerance;
   input('set-volume').value = String(settings.volume);
   input('set-dim').value = String(settings.dim);
   input('set-blur').value = String(settings.blur);
@@ -448,6 +759,11 @@ function bindSettings(): void {
       applySettings();
     };
   }
+  el('set-tolerance').onchange = () => {
+    // S'applique à la prochaine partie, pour ne pas fausser celle en cours.
+    settings.tolerance = el<HTMLSelectElement>('set-tolerance').value as Tolerance;
+    applySettings();
+  };
   const sliders = { 'set-volume': 'volume', 'set-dim': 'dim', 'set-blur': 'blur' } as const;
   for (const [id, key] of Object.entries(sliders)) {
     input(id).oninput = () => {
@@ -460,7 +776,6 @@ function bindSettings(): void {
 // --- Branchements -----------------------------------------------------------
 
 segmented<HandChoice>('seg-hands', [['L', 'Gauche'], ['R', 'Droite'], ['both', 'Les deux']], (v) => (choice.hands = v));
-segmented<SoundChoice>('seg-sound', [['all', 'Tout'], ['other', 'L’autre main'], ['none', 'Rien']], (v) => (choice.sound = v));
 segmented<number>('seg-speed', SPEEDS.map((s) => [s, String(s)]), setSpeed);
 el('speed').replaceChildren(...SPEEDS.map((s) => new Option(`${s} %`, String(s))));
 el('speed').onchange = () => setSpeed(Number(el<HTMLSelectElement>('speed').value));
@@ -468,9 +783,11 @@ el('edit-category').replaceChildren(...Object.keys(CATEGORIES).map((c) => new Op
 
 button('open-free').onclick = openFree;
 each('[data-home]', (b) => (b.onclick = goHome));
-button('start').onclick = startSong;
+button('start-exercise').onclick = () => startSong('exercise');
+button('start-exam').onclick = () => startSong('exam');
+button('start-listen').onclick = () => startSong('listen');
 button('leave').onclick = leaveGame;
-button('play').onclick = () => player.toggle();
+button('play').onclick = togglePlay;
 bindTimeline();
 
 input('edit-title').onchange = () => void changeCurrent((id) => library.change(id, { title: input('edit-title').value.trim() || 'Sans titre' }));
@@ -506,11 +823,11 @@ el('zoom').addEventListener('pointerdown', showZoom);
 
 const settingsDialog = el<HTMLDialogElement>('settings');
 each('[data-settings]', (b) => (b.onclick = () => {
-  player.pause();
+  pauseGame();
   settingsDialog.showModal();
 }));
 each('[data-status]', (b) => (b.onclick = () => {
-  player.pause();
+  pauseGame();
   diagnostic.open();
 }));
 button('open-diagnostic').onclick = () => {
@@ -522,10 +839,23 @@ button('reconnect').onclick = () => void midi.connect();
 each('[data-close]', (b) => (b.onclick = () => b.closest('dialog')!.close()));
 bindSettings();
 
+button('result-again').onclick = () => {
+  el<HTMLDialogElement>('result').close();
+  startSong(game!.mode);
+};
+button('result-leave').onclick = () => {
+  el<HTMLDialogElement>('result').close();
+  leaveGame();
+};
+el('result').addEventListener('cancel', (e) => e.preventDefault());
+
 // Empêche le zoom de la page elle-même par pincement ou double appui.
 for (const type of ['gesturestart', 'dblclick']) document.addEventListener(type, (e) => e.preventDefault());
 document.addEventListener('contextmenu', (e) => e.preventDefault());
-document.addEventListener('visibilitychange', () => document.hidden && player.pause());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseGame();
+  else if (!el('game').hidden) void keepAwake();
+});
 new ResizeObserver(() => {
   stage.draw();
   minimap.draw();
@@ -534,6 +864,9 @@ new ResizeObserver(() => {
 
 applySettings();
 refreshStatus();
+allAttempts()
+  .then((all) => (attempts = all))
+  .catch(() => {});
 library
   .load()
   .catch(() => message('library-message', 'Tes morceaux ajoutés n’ont pas pu être chargés. Le stockage de l’application est peut-être bloqué.'))

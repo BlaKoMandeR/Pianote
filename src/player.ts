@@ -13,7 +13,13 @@ export class Player {
   playing = false;
   /** Décide si Pianote joue le son de cette main. */
   audible: (hand: Hand) => boolean = () => true;
+  /** Appelé régulièrement pendant la lecture. */
+  onTick: () => void = () => {};
+  /** Le morceau est allé jusqu'au bout de lui-même. */
+  onEnd: () => void = () => {};
 
+  /** Moment que le morceau ne dépasse pas : l'Exercice y attend la bonne note. */
+  private limit = Infinity;
   private rate = 1;
   private anchorSong = -LEAD_IN;
   private anchorAudio = 0;
@@ -28,7 +34,23 @@ export class Player {
   load(song: Song): void {
     this.pause();
     this.song = song;
+    this.limit = Infinity;
     this.anchorSong = -LEAD_IN;
+  }
+
+  get barrier(): number {
+    return this.limit;
+  }
+
+  set barrier(time: number) {
+    if (time === this.limit) return;
+    if (this.playing && this.raw() >= this.limit) {
+      // Le morceau attendait : il repart exactement d'ici, sans couper les notes qui résonnent.
+      this.anchorSong = this.limit;
+      this.anchorAudio = this.synth.context!.currentTime;
+    }
+    this.limit = time;
+    if (this.playing) this.schedule();
   }
 
   get speed(): number {
@@ -47,7 +69,7 @@ export class Player {
     if (!this.playing) return this.anchorSong;
     const ctx = this.synth.context!;
     const latency = Math.min(0.3, ctx.outputLatency || ctx.baseLatency || 0);
-    return Math.max(this.anchorSong, this.clock() - latency * this.rate);
+    return Math.min(this.limit, Math.max(this.anchorSong, this.raw() - latency * this.rate));
   }
 
   get ended(): boolean {
@@ -65,7 +87,10 @@ export class Player {
     this.synth.prepare(this.song.notes.map((n) => n.note));
     this.start(this.ended ? -LEAD_IN : this.anchorSong);
     this.playing = true;
-    this.timer = window.setInterval(() => this.schedule(), TICK_MS);
+    this.timer = window.setInterval(() => {
+      this.schedule();
+      this.onTick();
+    }, TICK_MS);
     this.schedule();
     this.onChange();
   }
@@ -88,7 +113,10 @@ export class Player {
   }
 
   private clock(): number {
-    if (!this.playing) return this.anchorSong;
+    return this.playing ? Math.min(this.limit, this.raw()) : this.anchorSong;
+  }
+
+  private raw(): number {
     return this.anchorSong + (this.synth.context!.currentTime - this.anchorAudio) * this.rate;
   }
 
@@ -100,9 +128,10 @@ export class Player {
   }
 
   private schedule(): void {
+    if (!this.playing) return;
     const { notes, duration } = this.song!;
     const now = this.clock();
-    while (this.next < notes.length && notes[this.next]!.start < now + AHEAD * this.rate) {
+    while (this.next < notes.length && notes[this.next]!.start < Math.min(this.limit, now + AHEAD * this.rate)) {
       const n = notes[this.next++]!;
       if (!this.audible(n.hand)) continue;
       const when = this.anchorAudio + (n.start - this.anchorSong) / this.rate;
@@ -112,6 +141,7 @@ export class Player {
       this.pause();
       this.anchorSong = duration;
       this.onChange();
+      this.onEnd();
     }
   }
 }
