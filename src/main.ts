@@ -554,7 +554,7 @@ function startSong(mode: Mode, from?: number, loop: Loop | null = null): void {
     if (from !== undefined) player.seek(exercise.goTo(from));
     if (part) player.seek(part.start - LOOP_LEAD);
     player.barrier = exercise.barrier;
-  }
+  } else if (from !== undefined) player.seek(from);
   player.play();
 }
 
@@ -979,7 +979,10 @@ function nextTurn(loop: Loop): boolean {
 
 function showTurn(): void {
   const loop = game?.loop;
-  el('listen-bar').hidden = game?.mode !== 'listen';
+  // L'Examen et les passages répétés vont jusqu'au bout : on n'y change pas de mode.
+  el('mode-bar').hidden = !game || game.mode === 'exam' || !!loop || game.finished;
+  button('hear-song').ariaPressed = String(game?.mode === 'listen');
+  button('try-song').ariaPressed = String(game?.mode === 'exercise');
   el('loop-bar').hidden = !loop || game!.finished;
   if (loop) el('loop-turn').textContent = `Tour ${loop.turns.length + 1}${loop.count ? ` sur ${loop.count}` : ''}`;
 }
@@ -1373,12 +1376,15 @@ input('load-backup').onchange = async () => {
 };
 each('[data-home]', (b) => (b.onclick = goHome));
 button('start-exercise').onclick = () => startSong('exercise');
-/** De l'Écoute à l'Exercice, à partir de la mesure entendue. */
-button('try-song').onclick = () => {
-  const at = player.ended ? undefined : player.position;
-  player.pause();
-  startSong('exercise', at);
-};
+/** Passe de l'Écoute à l'Exercice ou l'inverse, sans quitter l'endroit du morceau. */
+for (const [id, mode] of [['hear-song', 'listen'], ['try-song', 'exercise']] as const) {
+  button(id).onclick = () => {
+    if (game?.mode === mode) return;
+    const at = player.ended ? undefined : player.position;
+    player.pause();
+    startSong(mode, at);
+  };
+}
 button('start-exam').onclick = () => startSong('exam');
 button('start-listen').onclick = () => startSong('listen');
 button('leave').onclick = leaveGame;

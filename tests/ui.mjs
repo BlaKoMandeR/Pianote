@@ -857,7 +857,15 @@ async function sizes() {
     await page.waitForTimeout(3300);
     await shot('46-ecoute');
     await page.locator('#try-song').click();
-    assert.equal(await page.locator('#listen-bar').isVisible(), false);
+    const pressed = () => page.locator('#mode-bar button').evaluateAll((all) => all.map((b) => b.ariaPressed).join());
+    assert.equal(await pressed(), 'false,true');
+    await shot('49-a-toi-de-jouer');
+    const before = await page.locator('#measure').textContent();
+    await page.locator('#hear-song').click();
+    assert.equal(await pressed(), 'true,false');
+    assert.equal(await page.locator('#measure').textContent(), before);
+    await page.locator('#try-song').click();
+    assert.equal(await pressed(), 'false,true');
     await page.waitForTimeout(3500);
     // L'Exercice attend la note : le morceau n'avance plus seul.
     assert.match(await page.locator('#measure').textContent(), /Mesure [12]$/);
@@ -879,7 +887,7 @@ async function backdrop() {
     }
     for (const width of [1024, 1194]) {
       await page.setViewportSize({ width, height: 760 });
-      const [zoom, bar] = [await page.locator('#zoom').boundingBox(), await page.locator('#listen-bar').boundingBox()];
+      const [zoom, bar] = [await page.locator('#zoom').boundingBox(), await page.locator('#mode-bar').boundingBox()];
       assert.ok(zoom.x >= 0 && zoom.x + zoom.width <= bar.x, `zoom jusqu'à ${zoom.x + zoom.width}, barre à ${bar.x}`);
     }
     // Une vraie image du lot, si elle est là, pour juger à l'œil. Jamais dans le dépôt.

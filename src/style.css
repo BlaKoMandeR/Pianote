@@ -104,11 +104,10 @@ h3 { font-size: 15px; font-weight: 500; color: var(--soft); margin: 18px 0 8px; 
 #minimap { flex: 1; min-width: 120px; height: 46px; touch-action: none; }
 .loop-bar { position: absolute; z-index: 2; right: calc(20px + env(safe-area-inset-right)); top: calc(74px + env(safe-area-inset-top)); display: flex; align-items: center; gap: 14px; padding: 4px 4px 4px 20px; font-variant-numeric: tabular-nums; }
 .loop-bar button { height: 44px; padding: 0 18px; border-radius: 99px; background: rgb(255 255 255 / .14); font-weight: 600; }
-/* Le mode en cours est en gris clair ; l'autre est un simple bouton. */
-#listen-bar { gap: 2px; padding-left: 4px; }
-#listen-bar span { height: 44px; display: flex; align-items: center; padding: 0 18px; border-radius: 99px; background: rgb(255 255 255 / .14); font-weight: 600; }
-#listen-bar button { background: none; font-weight: 500; }
-/* La barre d'écoute ou de passage est à droite : le zoom se range à gauche. */
+/* Seul le mode en cours est en gris clair. */
+#mode-bar { gap: 2px; padding-left: 4px; }
+#mode-bar button[aria-pressed='false'] { background: none; font-weight: 500; }
+/* La barre du mode ou du passage est à droite : le zoom se range à gauche. */
 #game:has(.loop-bar:not([hidden])) .zoom { left: calc(20px + env(safe-area-inset-left)); transform: none; width: min(760px, 100vw - 340px); }
 .notice { position: absolute; z-index: 3; left: 50%; top: 24%; transform: translateX(-50%); width: min(620px, 92vw); border-radius: 26px; padding: 18px 22px; background: rgb(30 31 38 / .92); font-size: 17px; line-height: 1.4; }
 .notice div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 12px; }
