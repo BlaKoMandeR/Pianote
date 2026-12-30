@@ -9,7 +9,7 @@ export interface StoredSong {
   level?: string;
   swapped?: boolean;
   /** Empreintes des fichiers reçus en lot, pour reconnaître ce qui a changé au lot suivant. */
-  given?: { key: string; music: string; level?: string; cover?: string; background?: string };
+  given?: { key: string; music: string; level?: string; category?: string; cover?: string; background?: string };
   cover?: Blob;
   background?: Blob;
 }

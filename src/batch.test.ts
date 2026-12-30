@@ -60,6 +60,23 @@ it('corrige le niveau quand le lot le change, sans toucher à un niveau choisi �
   expect(db[0]).toMatchObject({ level: 'Facile', given: { level: 'Facile' } });
 });
 
+it('corrige la catégorie quand le lot la change, sans toucher à celle choisie à la main', async () => {
+  const db: StoredSong[] = [];
+  const lot = (categorie: string) => run(db, list([{ ...row, categorie }]), file('Été.mid', midi(60)));
+  await lot('Inconnue');
+  expect(db[0]!.category).toBe('Autres');
+  expect((await lot('piano moderne')).updated).toEqual(['Été']);
+  expect(db[0]!.category).toBe('Piano moderne');
+  expect((await lot('Films')).updated).toEqual(['Été']);
+  db[0]!.category = 'Séries';
+  expect((await lot('Films')).same).toEqual(['Été']);
+  expect(db[0]!.category).toBe('Séries');
+  // Morceau ajouté avant que Pianote retienne la catégorie du lot : elle a pu être choisie à la main.
+  delete db[0]!.given!.category;
+  expect((await lot('Films')).same).toEqual(['Été']);
+  expect(db[0]).toMatchObject({ category: 'Séries', given: { category: 'Films' } });
+});
+
 it('garde la musique ajoutée à la main et complète ses images', async () => {
   const music = midi(70).buffer;
   const db: StoredSong[] = [{ id: 'x', title: 'été', artist: 'MOI', midi: music, category: 'Autres' }];

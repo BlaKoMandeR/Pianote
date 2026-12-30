@@ -508,9 +508,11 @@ with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
     z.writestr('Générique étoilé.jpg', image)
     z.writestr('Générique étoilé fond.jpg', image)
     z.writestr('Niveau 1.mid', midi(62, 65))
+    z.writestr('Eau calme.mid', midi(64, 71))
     z.writestr('Abîmé.mid', b'rien')
     if ${sound ? 'True' : 'False'}: z.write('${SHOTS}/micro.wav', 'Au piano.wav')
     z.writestr('morceaux.json', json.dumps([
+      dict(fichier='Eau calme.mid', titre='Eau calme', artiste='Moi', categorie='Piano moderne', difficulte='Facile'),
       dict(fichier='Générique étoilé.mid', titre='Générique étoilé', artiste='Une série', categorie='Séries', difficulte='Facile'),
       dict(fichier='Niveau 1.mid', titre='Niveau 1', artiste='Un jeu', categorie='Jeux vidéo', difficulte='Avancé')], ensure_ascii=False))
 `]);
@@ -523,15 +525,15 @@ with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
     await page.locator('#add-now', { hasText: 'Au piano' }).waitFor();
     await shot('42-lot');
     await page.locator('#add-report').waitFor({ timeout: 60000 });
-    assert.match(await page.locator('#add-report').innerText(), /3 morceaux ajoutés[^]*1 point à vérifier/);
+    assert.match(await page.locator('#add-report').innerText(), /4 morceaux ajoutés[^]*1 point à vérifier/);
     await shot('43-lot-fini');
     await page.locator('#add-close').click();
-    assert.equal(await page.locator('.card').count(), 5);
+    assert.equal(await page.locator('.card').count(), 6);
     await shot('44-bibliotheque');
     await page.locator('#order').selectOption('easy');
     const listed = () => page.locator('#songs').locator('h2, .card strong').allTextContents();
     const easy = await listed();
-    assert.deepEqual(easy, ['Débutant', 'Au clair de la lune', 'Hymne à la joie', 'Facile', 'Générique étoilé', 'Avancé', 'Niveau 1', 'Difficulté non précisée', 'Au piano']);
+    assert.deepEqual(easy, ['Débutant', 'Au clair de la lune', 'Hymne à la joie', 'Facile', 'Eau calme', 'Générique étoilé', 'Avancé', 'Niveau 1', 'Difficulté non précisée', 'Au piano']);
     await shot('51-par-niveau');
     await page.reload();
     await page.locator('.card').first().waitFor();
@@ -540,6 +542,9 @@ with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
     assert.deepEqual((await listed()).slice(0, 3), ['Avancé', 'Niveau 1', 'Facile']);
     await page.locator('#order').selectOption('title');
     assert.equal(await page.locator('#songs h2').count(), 0);
+    await page.locator('#shelf button', { hasText: 'Piano moderne' }).click();
+    assert.deepEqual(await page.locator('.song strong').allTextContents(), ['Eau calme']);
+    await shot('53-piano-moderne');
     await page.locator('#shelf button', { hasText: 'Séries' }).click();
     assert.deepEqual(await page.locator('.song strong').allTextContents(), ['Générique étoilé']);
     assert.match(await page.locator('.art').first().getAttribute('style'), /blob:/);
@@ -547,9 +552,9 @@ with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
     await page.locator('#open-add').click();
     await page.locator('#add-batch').setInputFiles([zip('lot2.zip', false)]);
     await page.locator('#add-report').waitFor();
-    assert.match(await page.locator('#add-report').innerText(), /2 morceaux déjà là/);
+    assert.match(await page.locator('#add-report').innerText(), /3 morceaux déjà là/);
     await page.locator('#add-close').click();
-    assert.equal(await page.locator('.card').count(), 5);
+    assert.equal(await page.locator('.card').count(), 6);
   });
   await check('lot : plusieurs fichiers choisis sans .zip', async () => {
     const midi = Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, ...Buffer.from('MTrk'), 0, 0, 0, 12, 0, 0x90, 60, 80, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0]);
@@ -559,7 +564,7 @@ with zipfile.ZipFile('${SHOTS}/${name}', 'w', zipfile.ZIP_DEFLATED) as z:
     await page.locator('#add-close').click();
     assert.equal(await page.locator('.song', { hasText: 'Deux' }).count(), 1);
     // Le même contenu sous deux noms est la même musique : elle n'est ajoutée qu'une fois.
-    assert.equal(await page.locator('.card').count(), 6);
+    assert.equal(await page.locator('.card').count(), 7);
   });
   await check('aucune erreur avec les lots', async () => assert.deepEqual(errors, []));
 }

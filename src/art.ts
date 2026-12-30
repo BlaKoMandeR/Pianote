@@ -1,9 +1,10 @@
 /** Illustrations originales, dessinées par le code. Elles servent de bannière et de fond de jeu. */
 export type Theme =
-  | 'joie' | 'lune' | 'classique' | 'films' | 'jeux' | 'dessins' | 'pop' | 'varietes' | 'series' | 'autres';
+  | 'joie' | 'lune' | 'classique' | 'films' | 'jeux' | 'dessins' | 'pop' | 'varietes' | 'series' | 'moderne' | 'autres';
 
 export const CATEGORIES: Record<string, Theme> = {
   Classique: 'classique',
+  'Piano moderne': 'moderne',
   Films: 'films',
   'Jeux vidéo': 'jeux',
   'Dessins animés': 'dessins',
@@ -130,6 +131,15 @@ const DRAW: Record<Theme, Drawing> = {
         })
       );
     },
+  },
+  moderne: {
+    sky: ['#1a2540', '#5b6c9c', '#e3b7b0'],
+    body: () =>
+      `<circle cx="800" cy="430" r="170" fill="#ffeedd" opacity=".9"/><path d="M0 560H1600V1000H0Z" fill="#2c3a63"/>` +
+      list(7, (i) => `<ellipse cx="800" cy="${610 + i * 24}" rx="${150 + i * 105}" ry="${9 + i * 5}" fill="none" stroke="#ffeedd" stroke-width="5" opacity="${0.6 - i * 0.07}"/>`) +
+      list(16, (i) => `<rect x="${i * 100 + 2}" y="800" width="96" height="220" rx="10" fill="#f4f1f3"/>`) +
+      list(16, (i) => ([2, 6].includes(i % 7) ? '' : `<rect x="${i * 100 + 70}" y="800" width="60" height="118" rx="7" fill="#141b30"/>`)) +
+      `<path d="M0 790H1600V806H0Z" fill="#141b30"/>`,
   },
   autres: {
     sky: ['#0b3c49', '#13746b', '#052129'],

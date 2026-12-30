@@ -115,6 +115,7 @@ async function addOne(
   const given = {
     key, music,
     ...(info?.level && { level: info.level }),
+    ...(info?.category && { category: info.category }),
     ...(found.cover && { cover: await print(found.cover) }),
     ...(found.background && { background: await print(found.background) }),
   };
@@ -162,8 +163,14 @@ async function addOne(
   }
   if (tools.cancelled()) return;
   next.given = { ...old?.given, ...given, music };
-  // Les lots d'avant la 1.4 n'avaient pas noté leur niveau : on le retient, sans rien annoncer.
-  if (changed || (old?.given && info?.level && !old.given.level)) {
+  // Même règle pour la catégorie. Celle d'un lot d'avant la 1.5 n'était pas notée : on ne corrige alors que « Autres ».
+  const before = old?.given?.category;
+  if (old && info?.category && next.category !== info.category && (before ? before !== info.category : (old.category ?? 'Autres') === 'Autres')) {
+    next.category = info.category;
+    changed = true;
+  }
+  // Les anciens lots n'avaient pas noté leur niveau ni leur catégorie : on les retient, sans rien annoncer.
+  if (changed || (old?.given && ((info?.level && !old.given.level) || (info?.category && !before)))) {
     await tools.save(next);
     if (old) known[known.indexOf(old)] = next;
     else known.push(next);
