@@ -300,6 +300,14 @@ async function exercise() {
     assert.equal(await title(), 'À retravailler');
     assert.match(await page.locator('#result-measures').textContent(), /Mesure 11 fausse note$/);
     await shot('12-bilan');
+    // Le texte des boutons tient dedans, et aucune mesure n'est entourée d'office.
+    const over = await page.locator('#result .modes button').evaluateAll((all) => all.map((b) => {
+      const text = document.createRange();
+      text.selectNodeContents(b);
+      return b.getBoundingClientRect().width - text.getBoundingClientRect().width;
+    }));
+    assert.ok(over.every((x) => x >= 40), over.join());
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'result-title');
     await page.locator('#result-measures button').click();
     assert.equal(await page.locator('#result').isVisible(), false);
     await page.waitForTimeout(100);
