@@ -82,11 +82,13 @@ h3 { font-size: 15px; font-weight: 500; color: var(--soft); margin: 18px 0 8px; 
 
 /* Jeu */
 #game { background: linear-gradient(#101116, #0a0b0e); touch-action: none; overflow: hidden; }
-#backdrop, #backdrop div { position: absolute; inset: 0; background-size: cover; background-position: center; }
-/* Le fond s'arrête au-dessus du clavier (même hauteur que keyboardHeight dans stage.ts), et on coupe plutôt le ciel que le premier plan. */
-#backdrop { bottom: clamp(110px, 31%, 250px); }
-#backdrop div { background-position: center 85%; }
-#backdrop::after { content: ''; position: absolute; inset: 0; background: #0a0b0e; opacity: var(--dim, .6); }
+/* Le fond s'arrête au-dessus du clavier (même hauteur que keyboardHeight dans stage.ts). */
+#backdrop { position: absolute; inset: 0 0 clamp(110px, 31%, 250px); }
+#backdrop canvas { display: block; width: 100%; height: 100%; }
+/* Le clavier a son propre calque : il ne change pas à chaque image, contrairement aux notes. */
+#keys { position: absolute; left: 0; bottom: 0; width: 100%; height: clamp(110px, 31%, 250px); pointer-events: none; }
+/* Pas de verre dépoli pendant le jeu : l'iPad le recalculerait à chaque image. */
+#game .glass { background: rgb(33 35 43 / .88); -webkit-backdrop-filter: none; backdrop-filter: none; }
 #stage { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #game > header { pointer-events: none; }
 #game > header > * { pointer-events: auto; }

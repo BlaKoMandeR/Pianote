@@ -68,7 +68,7 @@ export class Stage {
   private sparks: Spark[] = [];
   private lit = new Set<SongNote>();
   private scheduled = false;
-  private keyboard = document.createElement('canvas');
+  private drawn = new Map<number, Tint>();
   private keyboardKey = '';
   private glide = 0;
   private lastFrame = 0;
@@ -77,6 +77,7 @@ export class Stage {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
+    private readonly keys: HTMLCanvasElement,
     private readonly pressed: PressedKeys,
     private readonly settings: Settings,
     private readonly player: Player,
@@ -86,8 +87,19 @@ export class Stage {
     this.bindNotes();
   }
 
+  private moving = false;
+  private pace = { frames: 0, time: 0, worst: 0 };
+
+  /** Fluidité du dernier morceau, pour le diagnostic. */
+  get report(): string {
+    const { frames, time, worst } = this.pace;
+    return frames ? `${Math.round((frames * 1000) / time)} images par seconde, plus longue attente ${Math.round(worst)} ms` : 'aucun morceau joué';
+  }
+
   /** À appeler quand le morceau change. */
   reset(): void {
+    if (this.player.song) this.pace = { frames: 0, time: 0, worst: 0 };
+    this.moving = false;
     this.trails = [];
     this.sparks = [];
     this.hits = [];
@@ -128,10 +140,17 @@ export class Stage {
   }
 
   private render(): void {
-    const { ctx, w, h, ratio } = fit(this.canvas);
+    const { ctx, w, h } = fit(this.canvas);
     if (w === 0) return;
     const now = performance.now();
-    const elapsed = Math.min(0.05, (now - this.lastFrame) / 1000);
+    const gap = now - this.lastFrame;
+    const elapsed = Math.min(0.05, gap / 1000);
+    if (this.moving) {
+      this.pace.frames++;
+      this.pace.time += gap;
+      this.pace.worst = Math.max(this.pace.worst, gap);
+    }
+    this.moving = this.player.playing;
     this.lastFrame = now;
     const { view } = this.settings;
     const unit = w / view.size;
@@ -158,7 +177,7 @@ export class Stage {
       if (now - hit.born < FLASH_MS || this.pressed.has(hit.note)) tints.set(hit.note, hit.good ? TINTS.good : TINTS.wrong);
     }
     this.drawLabels(ctx, unit, top, now);
-    this.drawKeys(ctx, tints, ratio, top, w, h);
+    this.drawKeys(ctx, tints, top, w);
     this.drawHidden(ctx, w, top, tints);
 
     if (this.player.playing || this.trails.length || this.sparks.length || this.hits.length || this.glide !== 0) this.draw();
@@ -334,20 +353,23 @@ export class Stage {
     ctx.globalAlpha = 1;
   }
 
-  /** Le clavier n'est redessiné que lorsqu'une touche ou le zoom change. */
-  private drawKeys(ctx: CanvasRenderingContext2D, tints: Map<number, Tint>, ratio: number, top: number, w: number, h: number): void {
+  /** Le clavier a son propre calque, où seules les touches qui changent sont redessinées. */
+  private drawKeys(ctx: CanvasRenderingContext2D, tints: Map<number, Tint>, top: number, w: number): void {
     const { view, letters } = this.settings;
-    const state = [...tints].sort((a, b) => a[0] - b[0]).map(([n, t]) => n + t.to).join();
-    const key = [w, h, ratio, view.start, view.size, letters, state].join('|');
+    const { ctx: k, w: kw, h: kh, ratio } = fit(this.keys);
+    const options = { view, letters, tint: (n: number) => tints.get(n) ?? null, x: 0, y: 0, w: kw, h: kh };
+    const key = [kw, kh, ratio, view.start, view.size, letters].join('|');
     if (key !== this.keyboardKey) {
       this.keyboardKey = key;
-      this.keyboard.width = Math.round(w * ratio);
-      this.keyboard.height = Math.round((h - top) * ratio);
-      const k = this.keyboard.getContext('2d')!;
-      k.setTransform(ratio, 0, 0, ratio, 0, 0);
-      drawKeyboard(k, { view, letters, tint: (n) => tints.get(n) ?? null, x: 0, y: 0, w, h: h - top });
+      drawKeyboard(k, options);
+    } else {
+      for (const note of new Set([...tints.keys(), ...this.drawn.keys()])) {
+        if (tints.get(note) === this.drawn.get(note)) continue;
+        const { x, width } = keyOf(note)!;
+        drawKeyboard(k, { ...options, part: [x, x + width] });
+      }
     }
-    ctx.drawImage(this.keyboard, 0, top, w, h - top);
+    this.drawn = tints;
     const rail = ctx.createLinearGradient(0, top - RAIL, 0, top);
     rail.addColorStop(0, '#e9eaf0');
     rail.addColorStop(1, '#7f828d');

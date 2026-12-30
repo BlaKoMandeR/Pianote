@@ -49,12 +49,15 @@ interface KeyboardOptions {
   y: number;
   w: number;
   h: number;
+  /** Ne redessine que cette partie du clavier, en touches blanches. */
+  part?: [number, number];
 }
 
 export function drawKeyboard(ctx: CanvasRenderingContext2D, o: KeyboardOptions): void {
   const unit = o.w / o.view.size;
   const left = (k: Key) => o.x + (k.x - o.view.start) * unit;
-  const visible = (k: Key) => k.x + k.width > o.view.start && k.x < o.view.start + o.view.size;
+  const [from, to] = o.part ?? [-Infinity, Infinity];
+  const visible = (k: Key) => k.x + k.width > Math.max(from, o.view.start) && k.x < Math.min(to, o.view.start + o.view.size);
   const radius = Math.min(8, unit * 0.18);
   const vertical = (from: string, to: string) => {
     const g = ctx.createLinearGradient(0, o.y, 0, o.y + o.h);
@@ -69,7 +72,12 @@ export function drawKeyboard(ctx: CanvasRenderingContext2D, o: KeyboardOptions):
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(o.x, o.y, o.w, o.h);
+  if (o.part) {
+    // Bords calés sur les points de l'écran, pour ne laisser aucune trace.
+    const ratio = ctx.getTransform().a;
+    const [x1, x2] = [Math.floor((o.x + (from - o.view.start) * unit) * ratio) / ratio, Math.ceil((o.x + (to - o.view.start) * unit) * ratio) / ratio];
+    ctx.rect(x1, o.y, x2 - x1, o.h);
+  } else ctx.rect(o.x, o.y, o.w, o.h);
   ctx.clip();
   ctx.fillStyle = '#000';
   ctx.fillRect(o.x, o.y, o.w, o.h);

@@ -81,7 +81,8 @@
     </section>
 
     <section id="game" class="screen" hidden>
-      <div id="backdrop"><div></div></div>
+      <div id="backdrop"><canvas></canvas></div>
+      <canvas id="keys" aria-hidden="true"></canvas>
       <canvas id="stage"></canvas>
       <header>
         <button class="glass round" id="leave" aria-label="Quitter"><svg><use href="#i-back" /></svg></button>
@@ -244,6 +245,7 @@
           <ul id="diag-ports"></ul>
           <h3>Son de l'iPad</h3>
           <p id="diag-sound"></p>
+          <button id="diag-test" class="link">Tester le son</button>
         </section>
         <section>
           <h3>Messages reçus <span id="diag-count"></span></h3>

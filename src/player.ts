@@ -4,12 +4,19 @@ import type { Synth } from './synth';
 /** Temps laissé avant la première note, en secondes de morceau. */
 export const LEAD_IN = 2.5;
 const TICK_MS = 25;
-/** Temps sans que l'horloge du son bouge avant de s'en passer. */
+/** Temps sans que l'horloge du son bouge avant de la croire bloquée. */
 const FROZEN_MS = 500;
 /** Avance avec laquelle les notes sont confiées au moteur audio. */
 const AHEAD = 0.15;
 
-/** Joue un morceau. L'horloge du son sert de référence, pour que l'image et le son restent ensemble. */
+const clockNow = () => performance.now() / 1000;
+/** Durée, en secondes, sur laquelle on compare l'horloge du son à celle de l'appareil. */
+const COMPARE = 0.25;
+
+/**
+ * Joue un morceau. Il avance avec l'horloge de l'appareil, toujours régulière : celle du son, sur iPad,
+ * avance par à-coups ou se bloque. Chaque note est confiée au moteur de son à l'heure exacte de son horloge à lui.
+ */
 export class Player {
   song: Song | null = null;
   playing = false;
@@ -24,15 +31,18 @@ export class Player {
   /** Le son s'est bloqué, ou il est revenu. */
   onSound: (works: boolean) => void = () => {};
 
-  /** Le son de l'iPad est bloqué : le morceau avance avec l'horloge de l'appareil, sans attendre. */
+  /** Le son de l'iPad est bloqué : aucune note ne lui est confiée. */
   private silent = false;
   private seen = { context: null as AudioContext | null, time: 0, at: 0, moves: 0 };
+  /** Avance de l'horloge du son sur celle de l'appareil : la plus grande vue récemment est la plus juste. */
+  private lead = { now: -Infinity, before: -Infinity, since: 0 };
 
   /** Moment que le morceau ne dépasse pas : l'Exercice y attend la bonne note. */
   private limit = Infinity;
   private rate = 1;
   private anchorSong = -LEAD_IN;
-  private anchorAudio = 0;
+  /** Heure de l'appareil, en secondes, où le morceau était à `anchorSong`. */
+  private anchorTime = 0;
   private next = 0;
   private timer = 0;
 
@@ -57,7 +67,7 @@ export class Player {
     if (this.playing && this.raw() >= this.limit) {
       // Le morceau attendait : il repart exactement d'ici, sans couper les notes qui résonnent.
       this.anchorSong = this.limit;
-      this.anchorAudio = this.now();
+      this.anchorTime = clockNow();
     }
     this.limit = time;
     if (this.playing) this.schedule();
@@ -96,6 +106,7 @@ export class Player {
     this.synth.unlock();
     this.silent = false;
     this.seen = { context: null, time: 0, at: 0, moves: 0 };
+    this.watch();
     this.synth.prepare(this.song.notes.map((n) => n.note));
     this.start(this.ended ? -LEAD_IN : this.anchorSong);
     this.playing = true;
@@ -125,38 +136,36 @@ export class Player {
     this.onChange();
   }
 
-  private now(): number {
-    return this.silent ? performance.now() / 1000 : this.synth.context!.currentTime;
-  }
-
   /** Sur iPad, le moteur de son peut se figer en restant « en marche ». Le morceau ne doit pas se figer avec lui. */
   private watch(): void {
     const context = this.synth.context!;
     const { seen } = this;
     const at = performance.now();
     if (seen.context !== context) {
+      // Le moteur est neuf ou vient d'être refait : son horloge est repartie de zéro.
       this.seen = { context, time: context.currentTime, at, moves: 0 };
-      // Le moteur vient d'être refait : son horloge repart de zéro.
-      if (seen.context && !this.silent) this.swap(true);
+      this.lead = { now: context.currentTime - at / 1000, before: -Infinity, since: at / 1000 };
+      this.silent = false;
       return;
     }
-    if (context.currentTime !== seen.time) {
-      seen.time = context.currentTime;
+    const { currentTime } = context;
+    if (currentTime !== seen.time) {
+      // Après un arrêt, l'ancienne comparaison ne vaut plus rien.
+      if (at - seen.at > 1000 * COMPARE) this.lead = { now: -Infinity, before: -Infinity, since: at / 1000 };
+      seen.time = currentTime;
       seen.at = at;
-      if (this.silent && ++seen.moves > 4) this.swap(false);
-    } else if (at - seen.at > FROZEN_MS) {
-      this.synth.stuck = true;
+      if (++seen.moves === 5) {
+        this.silent = this.synth.stuck = false;
+        this.onSound(true);
+      }
+    } else if (at - seen.at > FROZEN_MS && !this.synth.stuck) {
+      this.synth.stuck = this.silent = true;
       seen.moves = 0;
-      if (!this.silent) this.swap(true);
+      this.onSound(false);
     }
-  }
-
-  private swap(silent: boolean): void {
-    const at = this.position;
-    this.silent = silent;
-    if (!silent) this.synth.stuck = false;
-    this.start(at);
-    this.onSound(!silent);
+    const { lead } = this;
+    if (at / 1000 - lead.since > COMPARE) Object.assign(lead, { before: lead.now, now: -Infinity, since: at / 1000 });
+    lead.now = Math.max(lead.now, currentTime - at / 1000);
   }
 
   private clock(): number {
@@ -164,13 +173,13 @@ export class Player {
   }
 
   private raw(): number {
-    return this.anchorSong + (this.now() - this.anchorAudio) * this.rate;
+    return this.anchorSong + (clockNow() - this.anchorTime) * this.rate;
   }
 
   private start(at: number): void {
     this.synth.stopAll();
     this.anchorSong = at;
-    this.anchorAudio = this.now();
+    this.anchorTime = clockNow();
     this.next = firstFrom(this.song!.notes, at);
   }
 
@@ -178,10 +187,11 @@ export class Player {
     if (!this.playing) return;
     const { notes, duration } = this.song!;
     const now = this.clock();
+    const lead = Math.max(this.lead.now, this.lead.before);
     while (this.next < notes.length && notes[this.next]!.start < Math.min(this.limit, now + AHEAD * this.rate)) {
       const n = notes[this.next++]!;
       if (this.silent || !this.audible(n.hand)) continue;
-      const when = this.anchorAudio + (n.start - this.anchorSong) / this.rate;
+      const when = lead + this.anchorTime + (n.start - this.anchorSong) / this.rate;
       this.synth.play(n.note, n.velocity, when, (n.soundEnd - n.start) / this.rate, this.level(n.hand));
     }
     if (now > duration + 0.6) {

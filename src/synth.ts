@@ -72,33 +72,80 @@ export class Synth {
 
   /** À appeler lors d'un toucher : l'iPad interdit le son avant. */
   unlock(): AudioContext {
-    if (this.stuck || this.ctx?.state === 'closed') this.close();
+    if (this.ctx?.state === 'closed') this.close();
     if (!this.ctx) {
-      // Sur iPad, joue le son même si le mode silencieux est actif.
+      // Sur iPad, joue le son même si le mode silencieux est actif. Repasser par « auto » redemande vraiment la sortie du son.
       const session = (navigator as { audioSession?: { type: string } }).audioSession;
-      if (session) session.type = 'playback';
-      this.ctx = new AudioContext({ latencyHint: 'interactive' });
-      this.out = this.ctx.createGain();
+      if (session) {
+        session.type = 'auto';
+        session.type = 'playback';
+      }
+      const ctx = new AudioContext({ latencyHint: 'interactive' });
+      this.suspect = false;
+      this.ctx = ctx;
+      this.out = ctx.createGain();
       this.out.gain.value = this.level;
-      this.out.connect(this.ctx.createDynamicsCompressor()).connect(this.ctx.destination);
+      this.meter = ctx.createAnalyser();
+      this.out.connect(ctx.createDynamicsCompressor()).connect(this.meter).connect(ctx.destination);
+      let ran = false;
+      ctx.onstatechange = () => {
+        if (ctx.state === 'running') ran = true;
+        else if (ran && this.ctx === ctx) this.suspect = true;
+      };
     }
     if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
     return this.ctx;
   }
 
-  /** Le moteur ne répond plus : il sera refait au prochain toucher, car l'iPad l'exige. */
+  /** L'horloge du moteur ne bouge plus. */
   stuck = false;
+  /**
+   * L'iPad a pu couper le son (autre application, choix d'un fichier, veille).
+   * Le moteur peut alors se dire « en marche » et rester muet : mieux vaut le refaire.
+   */
+  suspect = false;
+
+  /** À appeler à chaque toucher : l'iPad n'accepte de lancer un moteur de son qu'à ce moment-là. */
+  touched(): void {
+    if (!this.ctx) return;
+    if (this.stuck || this.suspect) this.renew();
+    else if (this.ctx.state !== 'running') this.unlock();
+  }
+
+  /** Remplace le moteur de son par un neuf. Les sons déjà calculés sont gardés. */
+  renew(): void {
+    this.close();
+    this.renewed++;
+    this.unlock();
+  }
+
+  private renewed = 0;
+  private meter: AnalyserNode | null = null;
+
+  /** Le moteur fabrique du son en ce moment. S'il en fabrique et qu'on n'entend rien, le problème est après lui. */
+  private get sounding(): boolean {
+    if (!this.meter) return false;
+    const wave = new Float32Array(this.meter.fftSize);
+    this.meter.getFloatTimeDomainData(wave);
+    return wave.some((x) => Math.abs(x) > 0.002);
+  }
 
   private close(): void {
-    this.stuck = false;
+    this.stuck = this.suspect = false;
     this.voices.clear();
     void this.ctx?.close().catch(() => {});
-    this.ctx = this.out = null;
+    this.ctx = this.out = this.meter = null;
   }
 
   /** État du son, pour le diagnostic. */
   get report(): string {
-    return this.ctx ? `${this.ctx.state}, ${this.ctx.currentTime.toFixed(1)} s, ${this.ctx.sampleRate} Hz${this.stuck ? ', bloqué' : ''}` : 'pas encore démarré';
+    if (!this.ctx) return 'pas encore démarré';
+    const session = (navigator as { audioSession?: { type: string } }).audioSession;
+    return [
+      this.ctx.state, `${this.ctx.currentTime.toFixed(1)} s`, `${this.ctx.sampleRate} Hz`, `volume ${Math.round(this.level * 100)}\u00a0%`,
+      `son fabriqué : ${this.sounding ? 'oui' : 'non'}`, `sortie : ${session?.type ?? 'inconnue'}`, `refait ${this.renewed} fois`,
+      ...(this.stuck ? ['bloqué'] : []),
+    ].join(', ');
   }
 
   get context(): AudioContext | null {

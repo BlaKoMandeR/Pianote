@@ -1,6 +1,5 @@
 // Vérifie l'application construite dans un vrai navigateur, avec un piano SIMULÉ.
 // Ces tests ne remplacent pas l'essai avec le Feurich sur l'iPad.
-import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -902,27 +901,28 @@ async function backdrop() {
       const [zoom, bar] = [await page.locator('#zoom').boundingBox(), await page.locator('#mode-bar').boundingBox()];
       assert.ok(zoom.x >= 0 && zoom.x + zoom.width <= bar.x, `zoom jusqu'à ${zoom.x + zoom.width}, barre à ${bar.x}`);
     }
-    // Une vraie image du lot, si elle est là, pour juger à l'œil. Jamais dans le dépôt.
-    if (process.env.FOND) {
-      const url = `data:image/jpeg;base64,${(await readFile(process.env.FOND)).toString('base64')}`;
-      await page.locator('#backdrop div').evaluate((e, u) => { e.style.backgroundImage = `url("${u}")`; }, url);
-    }
     await page.waitForTimeout(500);
     await shot('48-fond');
   });
-  await check('fond : les deux morceaux fournis ont le leur, différent de la bannière', async () => {
+  await check('fond : les deux morceaux fournis ont le leur, et le flou suit le réglage', async () => {
+    const drawn = [];
     for (const id of ['hymne-a-la-joie', 'au-clair-de-la-lune']) {
       await page.locator('#leave').click();
       await page.locator('[data-home]').click();
       const card = page.locator(`[data-song="${id}"]`).first();
-      const cover = await card.locator('.art').evaluate((e) => e.style.backgroundImage);
       await card.click();
       await page.locator('#start-listen').click();
-      const image = await page.locator('#backdrop div').evaluate((e) => e.style.backgroundImage);
-      assert.ok(image.includes('svg') && image !== cover);
+      await page.locator('#backdrop canvas').waitFor();
+      drawn.push(await page.locator('#backdrop canvas').evaluate((e) => e.toDataURL()));
       await page.waitForTimeout(3500);
       await shot(`50-fond-${id}`);
     }
+    assert.notEqual(drawn[0], drawn[1]);
+    await page.locator('#game [data-settings]').click();
+    await page.locator('#set-blur').fill('0');
+    const sharp = await page.locator('#backdrop canvas').evaluate((e) => e.width);
+    assert.ok(sharp > 2000, `${sharp} points de large sans flou`);
+    await page.locator('#settings [data-close]').click();
   });
   await check('aucune erreur avec le fond', async () => assert.deepEqual(errors, []));
 }
@@ -956,6 +956,22 @@ async function frozenSound() {
     await page.waitForTimeout(2500);
     const after = Number((await page.locator('#measure').textContent()).split(' ')[1]);
     assert.ok(after > m && after <= m + 2, `${m} puis ${after}`);
+  });
+  await check('son : refait au toucher après un retour dans l’application, sans arrêter le morceau', async () => {
+    const measure = async () => Number((await page.locator('#measure').textContent()).split(' ')[1]);
+    const before = await measure();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.locator('#game [data-settings]').click();
+    assert.equal(await page.evaluate(() => window.made), 3);
+    await page.waitForTimeout(900);
+    const after = await measure();
+    assert.ok(after >= before && after <= before + 1, `${before} puis ${after}`);
+    assert.equal(await page.locator('#notice').isVisible(), false);
+    await page.locator('#open-diagnostic').click();
+    await page.locator('#diag-test').click();
+    await page.locator('#diag-sound', { hasText: 'son fabriqué : oui' }).waitFor({ timeout: 3000 });
+    assert.match(await page.locator('#diag-sound').textContent(), /running.*refait 3 fois.*images par seconde/);
+    await shot('52-diagnostic-son');
   });
   await check('aucune erreur avec le son figé', async () => assert.deepEqual(errors, []));
 }

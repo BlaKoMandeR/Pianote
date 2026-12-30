@@ -16,6 +16,7 @@ import { FIRST, Profiles, type Profile } from './profiles';
 import { loadSettings, saveSettings, type Order } from './settings';
 import { excerpt, measureAt, type Hand, type SongNote } from './song';
 import { Shelf } from './shelf';
+import { Backdrop } from './backdrop';
 import { Stage } from './stage';
 import { drillStats, groupStats, medal, songStats, type StatItem } from './stats-view';
 import {
@@ -86,7 +87,7 @@ const synth = new Synth();
 const library = new Library();
 const player = new Player(synth, refreshPlayer);
 const midi = new MidiInput(onMidi, refreshStatus, () => pressed.releaseSource(PIANO).forEach(keyUp));
-const stage = new Stage(canvas('stage'), pressed, settings, player, {
+const stage = new Stage(canvas('stage'), canvas('keys'), pressed, settings, player, {
   keyDown(note, id) {
     synth.unlock();
     if (settings.touchSound) synth.play(note, TOUCH_VELOCITY);
@@ -103,11 +104,15 @@ const stage = new Stage(canvas('stage'), pressed, settings, player, {
   touchNotes: showZoom,
   settle: settleExercise,
 });
+const backdrop = new Backdrop(document.querySelector('#backdrop canvas')!, settings);
 const minimap = new Minimap(canvas('minimap'), pressed, settings, (view) => {
   showZoom();
   setView(view);
 });
-const diagnostic = new Diagnostic(midi, pressed, () => STATUS[midi.state].long(), () => synth.report);
+const diagnostic = new Diagnostic(midi, pressed, () => STATUS[midi.state].long(), () => `${synth.report}. Défilement : ${stage.report}.`, () => {
+  synth.renew();
+  for (const note of [60, 64, 67, 72]) synth.play(note, 90, 0, 2.5);
+});
 let current: Entry | null = null;
 let hasPlayed = false;
 
@@ -564,7 +569,7 @@ function startSong(mode: Mode, from?: number, loop: Loop | null = null): void {
     if (!result || result === 'excused') return null;
     return result === 'missed' ? 'missed' : 'good';
   };
-  paint(el('backdrop').firstElementChild as HTMLElement, background);
+  void backdrop.load(background);
   el('timeline').setAttribute('aria-valuemax', String(song.measures.length));
   el('measures').textContent = String(song.measures.length);
   enterGame(true);
@@ -602,6 +607,7 @@ function enterGame(withSong: boolean): void {
   el('free-title').hidden = withSong;
   show('game');
   stage.reset();
+  backdrop.draw();
   minimap.draw();
   refreshStatus();
   refreshPlayer();
@@ -643,7 +649,13 @@ function drawTimeline(): void {
     el('measure').textContent = label;
     el('timeline').setAttribute('aria-valuenow', String(measure));
   }
-  const { ctx, w, h } = fit(canvas('ticks'));
+  if (player.playing) requestTimeline();
+  const ticks = canvas('ticks');
+  // La bande ne change qu'un point à la fois : inutile de la redessiner à chaque image.
+  const state = [song.duration, measure, Math.round((time / song.duration) * ticks.clientWidth * 2), ticks.clientWidth].join();
+  if (state === timelineState) return;
+  timelineState = state;
+  const { ctx, w, h } = fit(ticks);
   ctx.clearRect(0, 0, w, h);
   // Quatre traits par mesure, ou moins si le morceau est long.
   const { measures, duration } = song;
@@ -664,8 +676,9 @@ function drawTimeline(): void {
   ctx.beginPath();
   ctx.roundRect((time / duration) * (w - 6), h / 2 - 11, 5, 22, 2.5);
   ctx.fill();
-  if (player.playing) requestTimeline();
 }
+
+let timelineState = '';
 
 let timelineFrame = 0;
 function requestTimeline(): void {
@@ -965,16 +978,16 @@ function watchPiano(): void {
 player.onSound = (works) => {
   if (works) {
     if (soundLost) hideNotice();
-  } else if (el('notice').hidden) notice('Le son de l’iPad est bloqué. Le morceau continue sans lui.', [['Remettre le son', () => synth.unlock()]]);
+  } else if (el('notice').hidden) notice('Le son de l’iPad est bloqué. Le morceau continue sans lui. S’il ne revient pas, ferme complètement MIDIWeb, puis rouvre-le.', [['Remettre le son', () => {}]]);
   soundLost = !works;
 };
 let soundLost = false;
 // Chaque toucher relance un moteur de son endormi ou bloqué : l'iPad ne l'accepte qu'à ce moment-là.
 for (const type of ['touchend', 'click']) {
-  document.addEventListener(type, () => {
-    if (synth.context && (synth.stuck || synth.context.state !== 'running')) synth.unlock();
-  }, { capture: true });
+  document.addEventListener(type, () => synth.touched(), { capture: true });
 }
+// Au retour d'une autre application ou du choix d'un fichier, l'iPad a pu couper le son sans le dire.
+for (const type of ['pageshow', 'focus']) window.addEventListener(type, () => (synth.suspect = true));
 player.onEnd = finishGame;
 function finishGame(): void {
   if (!game || !current || game.mode === 'listen' || game.finished) return;
@@ -1270,13 +1283,8 @@ function applySettings(): void {
   input('set-dim').value = String(settings.dim);
   input('set-blur').value = String(settings.blur);
   synth.volume = settings.volume / 100;
-  const backdrop = el('backdrop');
-  backdrop.hidden = !player.song || !settings.showBackground;
-  backdrop.style.setProperty('--dim', String(settings.dim / 100));
-  const image = backdrop.firstElementChild as HTMLElement;
-  image.style.filter = settings.blur ? `blur(${settings.blur}px)` : '';
-  // L'image déborde un peu, pour que le flou ne laisse pas de bord clair.
-  image.style.inset = `${-2 * settings.blur}px`;
+  el('backdrop').hidden = !player.song || !settings.showBackground;
+  backdrop.draw();
   stage.draw();
   minimap.draw();
 }
@@ -1490,9 +1498,13 @@ for (const type of ['gesturestart', 'dblclick']) document.addEventListener(type,
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pauseGame();
-  else if (!el('game').hidden) void keepAwake();
+  else {
+    synth.suspect = true;
+    if (!el('game').hidden) void keepAwake();
+  }
 });
 new ResizeObserver(() => {
+  backdrop.draw();
   stage.draw();
   minimap.draw();
   drawTimeline();

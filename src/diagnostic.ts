@@ -23,10 +23,15 @@ export class Diagnostic {
     private readonly pressed: PressedKeys,
     private readonly stateText: () => string,
     private readonly soundText: () => string,
+    testSound: () => void,
   ) {
     byId('diag-clear').onclick = () => {
       this.log = [];
       this.draw();
+    };
+    byId('diag-test').onclick = () => {
+      testSound();
+      window.setTimeout(() => this.draw(), 400);
     };
     window.setInterval(() => this.dialog.open && this.draw(), 1000);
   }
